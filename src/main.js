@@ -1214,7 +1214,7 @@ ipcMain.handle('account:get', async () => {
     if (me) {
       return {
         signedIn: true, mode: 'service', email: me.email || state.serviceEmail,
-        creditsMicros: me.creditsMicros, creditsDollars: me.creditsDollars,
+        creditsMicros: me.creditsMicros, charactersLeft: me.charactersLeft,
         minutesLeft: me.minutesLeft, plan: me.plan,
       };
     }
@@ -1224,11 +1224,11 @@ ipcMain.handle('account:get', async () => {
   return { signedIn: !!state.serviceToken, mode: accountMode(), email: state.serviceEmail };
 });
 
-// Opens the hosted account/billing page in the browser (upgrade / manage Pro).
-ipcMain.handle('account:openBilling', () => {
+// The browser uses its own sign-in. Never add a desktop session to this URL.
+ipcMain.handle('account:openBilling', async () => {
   if (!state.serviceToken) return { ok: false };
   captureAnalytics('billing_opened', { surface: 'preferences', account_mode: accountMode() });
-  shell.openExternal(`${config.serviceBaseUrl || 'https://tristr-flow-5iy7.onrender.com'}/account`);
+  await shell.openExternal(new URL('/account', config.serviceBaseUrl).href);
   return { ok: true };
 });
 
@@ -1372,7 +1372,7 @@ ipcMain.handle('settings:listVoices', async (_e, { source = 'preferences' } = {}
     if (signal.aborted) return [];
     captureAnalytics('voice_list_completed', {
       surface: source,
-      outcome: 'success',
+      outcome: voices.some(voice => isFishVoice(voice.voice_id)) ? 'success' : 'failed',
       voice_count: voices.length,
       duration_ms: Date.now() - startedAt,
     });
@@ -1410,7 +1410,7 @@ ipcMain.handle('settings:preview', async (_e, { voiceId, speed, source = 'prefer
     if (!signal.aborted) captureAnalytics('voice_preview_completed', {
       surface: source, provider, outcome: 'failed', duration_ms: Date.now() - startedAt, error_name: error.name,
     });
-    return { error: error.message };
+    return { error: svc.previewError(error) };
   } finally {
     refreshBalance(token);
   }

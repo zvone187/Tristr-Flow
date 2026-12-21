@@ -13,15 +13,23 @@
     <header id="head">
       <div>
         <h1>Tristr Flow</h1>
-        <p id="sub">Choose a voice and reading speed</p>
+        <p id="sub">Reads and previews use your account credits.</p>
       </div>
     </header>
 
     <div id="searchwrap">
-      <input id="search" type="text" placeholder="Search voices…" autocomplete="off" />
+      <select id="provider" aria-label="Voice provider">
+        <option value="">All providers</option>
+        <option value="elevenlabs">ElevenLabs</option>
+        <option value="fish">Fish Audio</option>
+      </select>
+      <input id="search" type="text" aria-label="Search voices" placeholder="Search voices…" autocomplete="off" />
     </div>
-
-    <div id="list" aria-label="Voices"></div>
+    <div id="voiceNotice" hidden>
+      <span id="voiceStatus" role="status"></span>
+      <button id="retryVoices" type="button" class="acct-ghost">Retry</button>
+    </div>
+    <div id="list" aria-label="Voices">Loading voices…</div>
     <p id="previewStatus" role="status" hidden></p>
 
     <footer id="foot">
@@ -31,7 +39,7 @@
           <span id="acctinfo" class="acct-info" role="status">Loading account…</span>
         </div>
         <div class="acct-actions">
-          <button id="btnbilling" class="acct-ghost">Manage account in browser ↗</button>
+          <button id="btnbilling" class="acct-ghost">Upgrade or manage plan ↗</button>
           <button id="btnlogout" class="acct-ghost">Sign out</button>
         </div>
         <p id="acctmsg" role="status" class="acct-msg" hidden></p>
@@ -53,14 +61,14 @@
       </div>
 
       <div id="stabilityrow">
-        <label>Voice</label>
+        <label>Stability</label>
         <div id="stability" class="segmented" role="group" aria-label="Voice stability">
           <button type="button" data-val="0">Creative</button>
           <button type="button" data-val="0.5">Natural</button>
           <button type="button" data-val="1">Robust</button>
         </div>
       </div>
-      <p id="stabilityhint">Lower = more expressive · Higher = steadier (fixes weird/unstable audio)</p>
+      <p id="stabilityhint">Creative gives ElevenLabs voices more expression. Robust makes them steadier.</p>
 
       <div id="textsizerow">
         <label for="fontsize">Text size</label>

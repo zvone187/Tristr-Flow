@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { previewError } = require('../src/service');
 
 const src = path.join(__dirname, '../src');
 const html = fs.readFileSync(path.join(src, 'settings.html'), 'utf8');
@@ -17,11 +18,14 @@ function openPreferences(account, { api = {}, Audio } = {}) {
   function element() {
     const el = new EventTarget();
     return Object.assign(el, {
-      textContent: '', dataset: {}, classList: { toggle() {}, remove() {} },
-      querySelectorAll: () => [], appendChild() {},
+      textContent: '', value: '', dataset: {}, classList: { toggle() {}, remove() {} },
+      querySelectorAll: () => [], children: [], appendChild(child) { el.children.push(child); },
     });
   }
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) elements.set(id, element());
+  Object.defineProperty(elements.get('list'), 'innerHTML', {
+    set() { this.children = []; },
+  });
   const document = new EventTarget();
   Object.assign(document, {
     getElementById: id => elements.get(id),
@@ -44,22 +48,37 @@ function openPreferences(account, { api = {}, Audio } = {}) {
 }
 
 test('account controls display an exhausted Basic balance and work while voices load', async () => {
-  let dollars = '0.00';
+  let charactersLeft = 0;
+  let openedBilling = false;
   const prefs = openPreferences(async () => ({
-    signedIn: true, email: 'reader@example.test', plan: 'basic', creditsDollars: dollars, minutesLeft: 0,
-  }));
+    signedIn: true, email: 'reader@example.test', plan: 'basic', creditsDollars: '1.00', minutesLeft: 0, charactersLeft,
+  }), { api: { async openBilling() { openedBilling = true; return { ok: true }; } } });
   await tick();
   assert.match(prefs.get('acctinfo').textContent, /reader@example\.test/);
   assert.match(prefs.get('acctinfo').textContent, /Basic/);
-  assert.match(prefs.get('acctinfo').textContent, /\$0\.00/);
-  assert.match(prefs.get('acctinfo').textContent, /0 min/);
-  dollars = '1.25';
+  assert.match(prefs.get('acctinfo').textContent, /0 characters left/);
+  assert.doesNotMatch(prefs.get('acctinfo').textContent, /\$/);
+  prefs.get('btnbilling').dispatchEvent(new Event('click'));
+  assert.equal(openedBilling, true);
+  charactersLeft = 321;
   prefs.balanceChanged();
   await tick();
-  assert.match(prefs.get('acctinfo').textContent, /\$1\.25/);
+  assert.match(prefs.get('acctinfo').textContent, /321 characters left/);
+  assert.doesNotMatch(prefs.get('acctinfo').textContent, /0 min/);
   prefs.get('btnlogout').dispatchEvent(new Event('click'));
   await tick();
   assert.equal(prefs.logouts(), 1);
+});
+
+test('preferences report a failed attempt to open browser billing', async () => {
+  const prefs = openPreferences(async () => ({ signedIn: true }), {
+    api: { async openBilling() { throw new Error('No browser available'); } },
+  });
+  await tick();
+  prefs.get('btnbilling').dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(prefs.get('acctmsg').hidden, false);
+  assert.match(prefs.get('acctmsg').textContent, /could not open.*browser/i);
 });
 
 test('a late account refresh cannot overwrite a newer backend balance', async () => {
@@ -72,24 +91,57 @@ test('a late account refresh cannot overwrite a newer backend balance', async ()
   await tick();
   prefs.window.dispatchEvent(new Event('focus'));
   await tick();
-  assert.match(prefs.get('acctinfo').textContent, /\$0\.00/);
+  assert.match(prefs.get('acctinfo').textContent, /0 min left/);
   finishFirst({ ...zero, creditsDollars: '8.00', minutesLeft: 40 });
   await tick();
-  assert.match(prefs.get('acctinfo').textContent, /\$0\.00/);
+  assert.match(prefs.get('acctinfo').textContent, /0 min left/);
+});
+
+test('preferences let readers retry Fish Audio, filter by provider and select either voice', async () => {
+  const eleven = { voice_id: 'el', provider: 'elevenlabs', name: 'Sarah' };
+  const fish = { voice_id: 'fish:sample', provider: 'fish', name: 'River' };
+  const selections = [];
+  let attempts = 0;
+  const prefs = openPreferences(async () => ({ signedIn: true, minutesLeft: 10 }), {
+    api: {
+      listVoices: async () => ++attempts === 1 ? [eleven] : [eleven, fish],
+      setVoice: (id, name) => selections.push([id, name]),
+    },
+  });
+  await tick();
+  const list = prefs.get('list');
+  const filter = prefs.get('provider');
+  assert.equal(prefs.get('voiceNotice').hidden, false);
+  assert.match(prefs.get('voiceStatus').textContent, /Fish Audio/);
+  assert.equal(list.children[0].dataset.id, 'el');
+  filter.value = 'fish';
+  filter.dispatchEvent(new Event('change'));
+  prefs.get('retryVoices').dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(prefs.get('voiceNotice').hidden, true);
+  assert.deepEqual(list.children.map(row => row.dataset.id), ['fish:sample']);
+  list.children[0].dispatchEvent(new Event('click'));
+  assert.equal(prefs.get('stabilityrow').hidden, true);
+  filter.value = 'elevenlabs';
+  filter.dispatchEvent(new Event('change'));
+  assert.deepEqual(list.children.map(row => row.dataset.id), ['el']);
+  list.children[0].dispatchEvent(new Event('click'));
+  assert.equal(prefs.get('stabilityrow').hidden, false);
+  assert.deepEqual(selections, [['fish:sample', 'River'], ['el', 'Sarah']]);
 });
 
 test('an exhausted preview directs the user to the account controls', async () => {
   const prefs = openPreferences(async () => ({ signedIn: true, creditsDollars: '0.00' }), {
     api: {
       listVoices: async () => [{ voice_id: 'example', name: 'Example' }],
-      preview: async () => ({ error: 'Out of credits. Manage your account to add reading time.' }),
+      preview: async () => ({ error: previewError({ status: 402 }) }),
     },
   });
   await tick();
   prefs.preview().dispatchEvent(new Event('click'));
   await tick();
   assert.equal(prefs.get('previewStatus').hidden, false);
-  assert.match(prefs.get('previewStatus').textContent, /out of reading credits.*Manage account in browser/i);
+  assert.match(prefs.get('previewStatus').textContent, /not enough credits.*upgrade or manage plan/i);
 });
 
 test('leaving Preferences stops playback and discards late voice previews', async () => {

@@ -32,6 +32,16 @@ function setup(overrides = {}) {
     elements.set(id, node);
   }
   const get = (id) => elements.get(id);
+  const voice = get('voice');
+  voice.options = [];
+  voice.appendChild = option => {
+    if (option.selected || !voice.options.length) voice.selectedIndex = voice.options.length;
+    voice.options.push(option);
+  };
+  Object.defineProperties(voice, {
+    innerHTML: { set() { voice.options = []; } },
+    selectedOptions: { get() { return [voice.options[voice.selectedIndex]]; } },
+  });
   const document = { ...element(), getElementById: get, querySelectorAll: () => [], createElement: element };
   const onb = {
     account: async () => ({ mode: 'unconfigured' }),
@@ -114,6 +124,32 @@ test('reopening setup restores the signed-in account without reentering a passwo
   assert.equal(get('step2').hidden, false);
   assert.equal(get('step1').hidden, true);
   assert.equal(get('who').textContent, 'saved@example.test');
+});
+
+test('setup labels both providers and keeps the selected voice across a Fish Audio retry', async () => {
+  const fish = { voice_id: 'fish:first', name: 'Taylor', provider: 'fish' };
+  const eleven = { voice_id: 'el', name: 'Taylor', provider: 'elevenlabs' };
+  let attempts = 0;
+  const choices = [];
+  const { get } = setup({
+    account: async () => ({ mode: 'service' }),
+    get: async () => ({ voiceId: fish.voice_id, voiceName: fish.name }),
+    curatedVoices: async () => ++attempts === 1 ? [eleven] : [eleven, fish],
+    setVoice: (id, name) => choices.push([id, name]),
+  });
+  await tick();
+  const voice = get('voice');
+  assert.equal(get('voiceNotice').hidden, false);
+  assert.equal(voice.selectedOptions[0].value, fish.voice_id);
+  voice.selectedIndex = 1;
+  await voice.emit('change');
+  await get('retryVoices').emit('click');
+  assert.equal(get('voiceNotice').hidden, true);
+  assert.equal(voice.selectedOptions[0].value, eleven.voice_id);
+  assert.deepEqual(voice.options.map(v => v.textContent), ['ElevenLabs · Taylor', 'Fish Audio · Taylor']);
+  voice.selectedIndex = 1;
+  await voice.emit('change');
+  assert.deepEqual(choices, [['el', 'Taylor'], ['fish:first', 'Taylor']]);
 });
 
 test('a migrated API-key profile must sign in before setup or permission controls', async () => {

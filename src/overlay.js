@@ -468,12 +468,14 @@ function showError(message) {
 }
 
 // ---- voice picker --------------------------------------------------------
+const voicePreviewStatus = document.getElementById('voicepreviewstatus');
 let voicesCache = null;
 let vPreviewAudio = null;
 let vPreviewBtn = null;
 let mainWasPlayingForPreview = false;
 
 function stopVoicePreview() {
+  voicePreviewStatus.hidden = true;
   if (vPreviewAudio) { try { vPreviewAudio.pause(); } catch {} vPreviewAudio = null; }
   if (vPreviewBtn) { vPreviewBtn.textContent = '▶'; vPreviewBtn = null; }
 }
@@ -502,8 +504,8 @@ async function openVoicePanel() {
     voiceListEl.textContent = 'Loading voices…';
     try {
       const [voices, curId] = await Promise.all([window.speak.listVoices(), window.speak.currentVoiceId()]);
-      voicesCache = voices || [];
-      renderVoices(voicesCache, curId);
+      if (voices.some(voice => voice.provider === 'fish')) voicesCache = voices;
+      renderVoices(voices, curId);
     } catch { voiceListEl.textContent = 'Could not load voices.'; }
   }
 }
@@ -543,6 +545,12 @@ function renderVoices(voices, currentId) {
     voiceListEl.appendChild(row);
   }
 }
+function showVoicePreviewError(message) {
+  stopVoicePreview();
+  voicePreviewStatus.textContent = message || 'Could not play this preview.';
+  voicePreviewStatus.hidden = false;
+  voicePanel.scrollTop = 0;
+}
 async function previewVoice(voiceId, btn) {
   const same = vPreviewBtn === btn && vPreviewAudio;
   stopVoicePreview();
@@ -557,8 +565,10 @@ async function previewVoice(voiceId, btn) {
       vPreviewAudio.addEventListener('ended', stopVoicePreview);
       btn.textContent = '■';
       await vPreviewAudio.play();
-    } else { btn.textContent = '⚠︎'; vPreviewBtn = null; }
-  } catch { if (vPreviewBtn === btn) { btn.textContent = '▶'; vPreviewBtn = null; } }
+    } else showVoicePreviewError(res?.error);
+  } catch {
+    if (vPreviewBtn === btn) showVoicePreviewError();
+  }
 }
 function selectVoice(voiceId, name, row) {
   window.speak.pickVoice(voiceId, name);

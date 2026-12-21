@@ -16,6 +16,7 @@ const btnSignOut = $('btnSignOut');
 const logoutMessage = $('logoutMessage');
 
 const voiceEl = $('voice');
+const retryVoicesEl = $('retryVoices');
 const whoEl = $('who');
 const comboEl = $('combo');
 const btnRec = $('btnRec');
@@ -144,27 +145,41 @@ async function loadStep2Data() {
     openAtLoginEl.disabled = false;
   }
   if (cfg.hotkey) comboEl.textContent = accelToSymbols(cfg.hotkey);
-  const addVoice = (id, name) => {
-    const option = document.createElement('option');
-    option.value = id;
-    option.textContent = option.dataset.name = name;
-    option.selected = id === cfg.voiceId;
-    voiceEl.appendChild(option);
-  };
   if (cfg.voiceId) {
     voiceEl.innerHTML = '';
-    addVoice(cfg.voiceId, cfg.voiceName || cfg.voiceId);
+    addVoice(cfg.voiceId, cfg.voiceName || cfg.voiceId, true);
   }
+  await loadVoices();
+}
+
+function addVoice(id, name, selected) {
+  const option = document.createElement('option');
+  option.value = id;
+  option.dataset.name = name;
+  option.textContent = `${id.startsWith('fish:') ? 'Fish Audio' : 'ElevenLabs'} · ${name}`;
+  option.selected = selected;
+  voiceEl.appendChild(option);
+}
+
+async function loadVoices() {
+  if (retryVoicesEl.disabled) return;
+  retryVoicesEl.disabled = true;
+  $('voiceStatus').textContent = 'Loading voices…';
   const voices = await window.onb.curatedVoices().catch(() => []);
+  retryVoicesEl.disabled = false;
+  $('voiceNotice').hidden = voices.some(voice => voice.provider === 'fish');
+  $('voiceStatus').textContent = voices.length ? 'Could not load Fish Audio voices.' : 'Could not load voices.';
   if (!voices.length) return;
+  const current = voiceEl.selectedOptions[0];
   voiceEl.innerHTML = '';
-  if (cfg.voiceId && !voices.some(v => v.voice_id === cfg.voiceId)) {
-    addVoice(cfg.voiceId, cfg.voiceName || cfg.voiceId);
+  if (current?.dataset.name && !voices.some(v => v.voice_id === current.value)) {
+    addVoice(current.value, current.dataset.name, true);
   }
-  for (const voice of voices) addVoice(voice.voice_id, voice.name);
+  for (const voice of voices) addVoice(voice.voice_id, voice.name, voice.voice_id === current?.value);
   voiceEl.disabled = false;
 }
 
+retryVoicesEl.addEventListener('click', loadVoices);
 voiceEl.addEventListener('change', () => {
   const opt = voiceEl.options[voiceEl.selectedIndex];
   if (opt) window.onb.setVoice(opt.value, opt.dataset.name || '');

@@ -2,6 +2,10 @@
 
 const listEl = document.getElementById('list');
 const searchEl = document.getElementById('search');
+const providerEl = document.getElementById('provider');
+const retryVoicesEl = document.getElementById('retryVoices');
+const voiceNoticeEl = document.getElementById('voiceNotice');
+const voiceStatusEl = document.getElementById('voiceStatus');
 const speedEl = document.getElementById('speed');
 const speedValEl = document.getElementById('speedval');
 const acctInfoEl = document.getElementById('acctinfo');
@@ -64,8 +68,15 @@ function stopPreview() {
   });
 }
 
+function showSelection(voiceId) {
+  selectedId = voiceId;
+  const isFish = selectedId?.startsWith('fish:');
+  document.getElementById('stabilityrow').hidden = !!isFish;
+  document.getElementById('stabilityhint').hidden = !!isFish;
+}
+
 function selectVoice(v) {
-  selectedId = v.voice_id;
+  showSelection(v.voice_id);
   document.querySelectorAll('.voice').forEach((el) => {
     el.classList.toggle('selected', el.dataset.id === selectedId);
   });
@@ -81,7 +92,13 @@ async function doPreview(v, btn) {
   try {
     const res = await window.prefs.preview(v.voice_id, Number(speedEl.value));
     if (myGen !== previewGen) return;
-    if (!res?.audioBase64) throw new Error(res?.error || 'No audio was returned.');
+    if (res?.error) {
+      stopPreview();
+      previewStatusEl.textContent = res.error;
+      previewStatusEl.hidden = false;
+      return;
+    }
+    if (!res?.audioBase64) throw new Error('No audio was returned.');
     previewAudio = new Audio('data:audio/mpeg;base64,' + res.audioBase64);
     previewAudio.preservesPitch = true;
     previewAudio.playbackRate = Number(speedEl.value);
@@ -90,12 +107,10 @@ async function doPreview(v, btn) {
     btn.textContent = '■ Stop';
     btn.dataset.playing = '1';
     await previewAudio.play();
-  } catch (error) {
+  } catch {
     if (myGen !== previewGen) return;
     stopPreview();
-    previewStatusEl.textContent = /out of credits|insufficient credits/i.test(error.message)
-      ? 'You’re out of reading credits. Choose “Manage account in browser” to see your plan.'
-      : 'Could not play this voice. Please try again.';
+    previewStatusEl.textContent = 'Could not play this voice. Try another voice or provider.';
     previewStatusEl.hidden = false;
   }
 }
@@ -103,6 +118,7 @@ async function doPreview(v, btn) {
 function render(filter) {
   const f = (filter || '').toLowerCase().trim();
   const shown = voices.filter((v) => {
+    if (providerEl.value && v.provider !== providerEl.value) return false;
     if (!f) return true;
     const provText = v.provider === 'fish' ? 'fish audio fish' : 'elevenlabs eleven 11l';
     return (
@@ -147,8 +163,7 @@ function render(filter) {
     const prov = document.createElement('span');
     const isFish = v.provider === 'fish';
     prov.className = 'chip prov ' + (isFish ? 'fish' : 'el');
-    prov.textContent = isFish ? 'Fish' : '11L';
-    prov.title = isFish ? 'Fish Audio' : 'ElevenLabs';
+    prov.textContent = isFish ? 'Fish Audio' : 'ElevenLabs';
     name.appendChild(prov);
 
     const desc = document.createElement('div');
@@ -179,7 +194,7 @@ function render(filter) {
 
 async function init() {
   const cfg = await window.prefs.get();
-  selectedId = cfg.voiceId;
+  showSelection(cfg.voiceId);
   renderCombos(cfg.hotkey, cfg.hotkey2);
   setActiveTheme(cfg.theme || 'system');
   setActiveMode(cfg.overlayMode === 'menubar' ? 'menubar' : 'floating');
@@ -192,23 +207,22 @@ async function init() {
   setActiveStability(cfg.stability);
   speedEl.value = cfg.speed;
   speedValEl.textContent = speedLabel(cfg.speed);
-  try {
-    voices = await window.prefs.listVoices();
-  } catch {
-    listEl.textContent = 'Could not load voices. Reopen Preferences to try again.';
-    return;
-  }
-  // Make sure the currently-selected voice is visible even if not curated.
-  if (selectedId && !voices.some((v) => v.voice_id === selectedId)) {
-    voices.unshift({
-      voice_id: selectedId,
-      name: cfg.voiceName || 'Current voice',
-      description: '',
-      provider: selectedId.startsWith('fish:') ? 'fish' : 'elevenlabs',
-    });
-  }
-  render('');
+  await loadVoices();
 }
+
+async function loadVoices() {
+  if (retryVoicesEl.disabled) return;
+  retryVoicesEl.disabled = true;
+  voiceStatusEl.textContent = 'Loading voices…';
+  voices = await window.prefs.listVoices().catch(() => []);
+  retryVoicesEl.disabled = false;
+  voiceNoticeEl.hidden = voices.some(voice => voice.provider === 'fish');
+  voiceStatusEl.textContent = voices.length ? 'Could not load Fish Audio voices.' : 'Could not load voices.';
+  render(searchEl.value);
+}
+
+retryVoicesEl.addEventListener('click', loadVoices);
+providerEl.addEventListener('change', () => render(searchEl.value));
 
 speedEl.addEventListener('input', () => {
   speedValEl.textContent = speedLabel(speedEl.value);
@@ -382,8 +396,15 @@ async function loadAccount() {
     if (revision !== accountRevision) return;
     const summary = [account.email];
     if (account.plan) summary.push(account.plan[0].toUpperCase() + account.plan.slice(1));
-    if (account.creditsDollars != null) summary.push(`$${account.creditsDollars} credit`);
-    if (account.minutesLeft != null) summary.push(`≈ ${account.minutesLeft} min left`);
+    if (account.charactersLeft != null) {
+      const count = account.charactersLeft;
+      const estimate = account.minutesLeft > 0 ? ` (≈ ${account.minutesLeft} min)` : '';
+      summary.push(`${count.toLocaleString()} ${count === 1 ? 'character' : 'characters'} left${estimate}`);
+    } else if (account.minutesLeft > 0) {
+      summary.push(`≈ ${account.minutesLeft} min left`);
+    } else if (account.minutesLeft === 0) {
+      summary.push(Number(account.creditsMicros) > 0 ? '< 1 min left' : '0 min left');
+    }
     acctInfoEl.textContent = summary.filter(Boolean).join(' · ') || 'Account unavailable';
     acctMsgEl.textContent = account.error ? 'Could not refresh your balance. Check your connection and reopen Preferences.' : '';
     acctMsgEl.hidden = !account.error;
@@ -408,7 +429,13 @@ btnLogout.addEventListener('click', async () => {
     btnLogout.disabled = false;
   }
 });
-document.getElementById('btnbilling').addEventListener('click', () => window.prefs.openBilling());
+document.getElementById('btnbilling').addEventListener('click', async () => {
+  const result = await window.prefs.openBilling().catch(() => null);
+  if (!result?.ok) {
+    acctMsgEl.textContent = 'Could not open your account. Check your default browser and try again.';
+    acctMsgEl.hidden = false;
+  }
+});
 const unsubscribeAccount = window.prefs.onAccountChanged(loadAccount);
 window.addEventListener('pagehide', () => {
   stopPreview();

@@ -266,7 +266,7 @@ body.rz-active #card {
   transform: translateX(-50%);
   width: 360px;
   max-width: calc(100% - 32px);
-  max-height: 300px;
+  max-height: min(300px, calc(100% - 104px));
   overflow-y: auto;
   background: var(--bg);
   border: 0.5px solid var(--border);
@@ -277,6 +277,15 @@ body.rz-active #card {
 }
 #voicepanel::-webkit-scrollbar { width: 8px; }
 #voicepanel::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 4px; }
+@media (max-height: 330px) {
+  #voicepanel { top: 8px; max-height: calc(100% - 16px); }
+}
+#voicepreviewstatus {
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  padding: 8px 10px;
+}
 .vrow {
   display: flex;
   align-items: center;

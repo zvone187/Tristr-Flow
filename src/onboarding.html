@@ -60,8 +60,12 @@
         </section>
 
         <div class="card">
-          <h2>Voice</h2>
-          <select id="voice" aria-label="Voice" disabled><option>Loading voices…</option></select>
+          <h2><label for="voice">Voice and provider</label></h2>
+          <select id="voice" disabled><option>Loading voices…</option></select>
+          <div id="voiceNotice" hidden>
+            <span id="voiceStatus" role="status"></span>
+            <button type="button" class="ghost" id="retryVoices">Retry</button>
+          </div>
         </div>
 
         <div class="card">
@@ -71,7 +75,7 @@
             <button id="btnRec" class="ghost">Change</button>
           </div>
           <p id="scHint" class="muted">
-            Select text, then press this to read it aloud. Click ✕ or press Esc to stop.
+            Select text and press this shortcut. Press Esc to stop.
           </p>
         </div>
 
@@ -81,7 +85,7 @@
         </label>
 
         <p class="muted small">
-          Find more voices and your credit balance in <strong>Preferences</strong> in the menu bar.
+          Preview voices, check credits or upgrade in <strong>Preferences</strong>.
         </p>
 
         <button id="btnDone" class="primary wide">Start using Tristr Flow</button>

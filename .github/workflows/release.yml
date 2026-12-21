@@ -58,6 +58,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Build the media helper for the app's minimum macOS version
+        run: swiftc -target arm64-apple-macos12.0 -O native/mediactl.swift -o bin/mediactl
+
       - name: Validate Apple release secrets
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}

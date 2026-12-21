@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
 
-const { listServiceVoices, serviceStream, serviceSynthesize } = require('../src/service');
+const { listServiceVoices, serviceStream, serviceSynthesize, previewError } = require('../src/service');
 const { mergeVoices } = require('../src/voices');
 
 function withServer(handler, run) {
@@ -59,14 +59,78 @@ test('collects streamed backend audio for account-backed previews', async () => 
   });
 });
 
-test('does not hide backend stream errors during previews', async () => {
+test('provider failures recommend the other provider without prompting the customer to buy credits', async () => {
+  for (const [voiceId, provider, name, alternative] of [
+    ['fish:v1', 'fish', 'Fish Audio', 'ElevenLabs'],
+    ['el', 'elevenlabs', 'ElevenLabs', 'Fish Audio'],
+  ]) {
+    await withServer((_req, res) => {
+      res.setHeader('content-type', 'application/x-ndjson');
+      res.end(JSON.stringify({ type: 'error', provider, status: 402, message: name + ' 402' }) + '\n{"type":"done"}\n');
+    }, async baseUrl => {
+      const request = { baseUrl, token: 'account-token', voiceId, text: 'Preview' };
+      await assert.rejects(serviceSynthesize(request), error => {
+        assert.equal(error.code, 'PROVIDER_UNAVAILABLE');
+        assert.equal(error.status, undefined);
+        assert.match(error.message, new RegExp(name + ' is temporarily unavailable.*' + alternative));
+        assert.equal(previewError(error), error.message);
+        assert.doesNotMatch(error.message, /credit|upgrade|402/i);
+        return true;
+      });
+    });
+  }
+});
+
+test('the original service format without a provider field also identifies a provider outage', async () => {
   await withServer((_req, res) => {
     res.setHeader('content-type', 'application/x-ndjson');
     res.end('{"type":"error","message":"Fish Audio 402"}\n{"type":"done"}\n');
   }, async (baseUrl) => {
     await assert.rejects(
       serviceSynthesize({ baseUrl, token: 'account-token', voiceId: 'fish:v1', text: 'Preview' }),
-      /Fish Audio 402/
+      /Fish Audio is temporarily unavailable.*ElevenLabs/
+    );
+  });
+});
+
+test('insufficient account credit still points to billing for both HTTP and stream failures', async () => {
+  for (const status of [200, 402]) {
+    await withServer((_req, res) => {
+      res.writeHead(status);
+      res.end(status === 402 ? '{"error":"insufficient_credits"}' :
+        '{"type":"error","provider":"fish","message":"insufficient_credits"}\n');
+    }, async baseUrl => {
+      await assert.rejects(serviceSynthesize({ baseUrl, token: 'account-token', voiceId: 'fish:v1', text: 'Preview' }), error => {
+        assert.equal(error.status, 402);
+        assert.match(previewError(error), /upgrade or manage plan/i);
+        return true;
+      });
+    });
+  }
+});
+
+test('reads and previews reject finished streams without any audio, even with timing records', async () => {
+  for (const prefix of ['', '{"alignment":{"characters":["A"]}}\n']) {
+    await withServer((_req, res) => {
+      res.end(prefix + '{"type":"done"}\n');
+    }, async baseUrl => {
+      const request = { baseUrl, token: 'tfdesk_test', voiceId: 'fish:v1', text: 'A' };
+      await assert.rejects(new Promise((resolve, reject) => {
+        serviceStream({ ...request, onLine() {}, onEnd: resolve, onError: reject });
+      }), /no audio/i);
+      await assert.rejects(serviceSynthesize(request), /no audio/i);
+    });
+  }
+});
+
+test('a removed Fish voice prompts the reader to choose another voice', async () => {
+  await withServer((_req, res) => {
+    res.writeHead(400);
+    res.end('{"error":"fish_voice_not_available"}');
+  }, async baseUrl => {
+    await assert.rejects(
+      serviceSynthesize({ baseUrl, token: 'tfdesk_test', voiceId: 'fish:removed', text: 'Preview' }),
+      { status: 400, message: /Fish Audio.*choose another voice/i }
     );
   });
 });

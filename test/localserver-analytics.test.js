@@ -129,6 +129,19 @@ test('extension cancels an active backend stream when the desktop session ends',
   await Promise.all([result, upstreamClosed]);
 });
 
+test('a provider billing error shows a fallback provider in the extension and keeps the session', async t => {
+  const { read, invalidated, state } = await bridgeFixture(t, (_req, res) => {
+    res.end('{"type":"error","provider":"fish","status":402,"message":"Fish Audio 402"}\n');
+  });
+  state.voiceId = 'fish:v1';
+  const response = await read('selection');
+  const line = await response.json();
+  assert.equal(line.type, 'error');
+  assert.match(line.message, /Fish Audio is temporarily unavailable.*ElevenLabs/);
+  assert.doesNotMatch(line.message, /credit|upgrade|402/i);
+  assert.deepEqual(invalidated, []);
+});
+
 test('backend auth failures invalidate only the captured session and do not report success', async t => {
   const { read, invalidated, events } = await bridgeFixture(t, (_req, res) => {
     res.writeHead(401);

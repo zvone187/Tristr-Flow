@@ -129,7 +129,7 @@ function start({
         'insufficient-credits': 'Add credits to your Tristr Flow account to continue reading.',
         'network-error': 'Could not finish reading. Please try again.',
       }[reason];
-      send({ type: 'error', reason, message });
+      send({ type: 'error', reason, message: error.code === 'PROVIDER_UNAVAILABLE' ? error.message : message });
       if (getState().serviceToken === token) {
         captureAnalytics('extension_read_failed', { ...properties, reason, duration_ms: Date.now() - startedAt });
       }

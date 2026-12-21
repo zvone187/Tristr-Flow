@@ -89,13 +89,34 @@ async function listServiceVoices({ baseUrl, token }) {
   return json.voices;
 }
 
-function ttsHttpError(status, body) {
+// A provider's own 401/402 is a service outage. Only Tristr Flow's account
+// responses can invalidate the session or tell the customer to add credits.
+function providerUnavailable(voiceId) {
+  const message = voiceId?.startsWith('fish:')
+    ? 'Fish Audio is temporarily unavailable. Try an ElevenLabs voice or retry later.'
+    : 'ElevenLabs is temporarily unavailable. Try a Fish Audio voice or retry later.';
+  return Object.assign(new Error(message), { code: 'PROVIDER_UNAVAILABLE' });
+}
+
+function ttsHttpError(status, body, voiceId) {
   if (status === 401) return httpError(status, 'Please sign in to Tristr Flow again.');
-  if (status === 402) return httpError(status, 'Out of credits. Add more in your Tristr Flow account.');
+  if (status === 402) return httpError(status, 'Insufficient credits. Try a shorter selection or open Preferences to review your plan.');
   let message;
   try { message = JSON.parse(body).error; } catch { /* non-JSON response */ }
   if (message === 'no_text') return httpError(status, 'Nothing to read.');
+  if (message === 'fish_voice_not_available' || message === 'invalid_fish_voice') {
+    return httpError(status, 'This Fish Audio voice is unavailable. Choose another voice in Preferences.');
+  }
+  if (message === 'fish_unavailable' || message === 'fish_unconfigured' || message === 'service_misconfigured') {
+    return providerUnavailable(voiceId);
+  }
   return httpError(status, `Service ${status}: ${String(message || body).slice(0, 200)}`);
+}
+
+function previewError(error) {
+  if (error.status === 402) return 'Not enough credits for a preview. Choose “Upgrade or manage plan” in Preferences.';
+  if (error.code === 'PROVIDER_UNAVAILABLE') return error.message;
+  return 'Could not play this voice. Try another voice or provider.';
 }
 
 // The backend owns speech synthesis, segmentation and billing. Each read ends
@@ -135,12 +156,13 @@ function serviceStream({ baseUrl, token, voiceId, stability = 0.5, text, onSegme
       if (res.statusCode < 200 || res.statusCode >= 300) {
         let body = '';
         res.on('data', chunk => { body += chunk; });
-        res.on('end', () => fail(ttsHttpError(res.statusCode, body)));
+        res.on('end', () => fail(ttsHttpError(res.statusCode, body, voiceId)));
         return;
       }
 
       let buffer = '';
       let done = false;
+      let receivedAudio = false;
       function readRecord(line) {
         if (settled || !line.trim()) return;
         try {
@@ -148,11 +170,21 @@ function serviceStream({ baseUrl, token, voiceId, stability = 0.5, text, onSegme
           const record = JSON.parse(line);
           if (record.type === 'error' || record.error) {
             const message = record.message || record.error || 'Service error.';
-            throw message === 'insufficient_credits' ? ttsHttpError(402, '') : new Error(message);
+            if (message === 'insufficient_credits') throw ttsHttpError(402, '', voiceId);
+            if (record.provider || /^(Fish Audio|ElevenLabs) \d{3}$/.test(message)) {
+              throw providerUnavailable(voiceId);
+            }
+            throw new Error(message);
           }
           if (record.type === 'done') done = true;
           else if (record.type === 'segment') onSegment?.(record.index);
           else if (record.audio || record.alignment) {
+            if (record.audio) {
+              if (typeof record.audio !== 'string' || !Buffer.from(record.audio, 'base64').length) {
+                throw new Error('This voice returned invalid audio. Try another voice in Preferences.');
+              }
+              receivedAudio = true;
+            }
             onLine({ audio_base64: record.audio || null, alignment: record.alignment || null });
           }
         } catch (error) { fail(error); }
@@ -166,6 +198,7 @@ function serviceStream({ baseUrl, token, voiceId, stability = 0.5, text, onSegme
         readRecord(buffer);
         if (settled) return;
         if (!done) return fail(new Error('Speech stream ended before it finished.'));
+        if (!receivedAudio) return fail(new Error('This voice returned no audio. Try another voice in Preferences.'));
         settled = true;
         onEnd();
       });
@@ -186,7 +219,6 @@ function serviceSynthesize(options) {
         if (line.audio_base64) chunks.push(Buffer.from(line.audio_base64, 'base64'));
       },
       onEnd() {
-        if (!chunks.length) return reject(new Error('Service returned no preview audio.'));
         resolve({ audioBase64: Buffer.concat(chunks).toString('base64') });
       },
       onError: reject,
@@ -194,4 +226,4 @@ function serviceSynthesize(options) {
   });
 }
 
-module.exports = { login, signup, exchangeSession, logout, revokeProof, me, listServiceVoices, serviceStream, serviceSynthesize };
+module.exports = { login, signup, exchangeSession, logout, revokeProof, me, listServiceVoices, serviceStream, serviceSynthesize, previewError };
