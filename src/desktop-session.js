@@ -58,8 +58,8 @@ function createDesktopSession({ state, baseUrl, service, onChange, beforeRevoke,
     }
   }
 
-  async function accept(account, requestGeneration, reason) {
-    if (requestGeneration !== generation) {
+  async function accept(account, requestGeneration, reason, signal) {
+    if (requestGeneration !== generation || signal?.aborted) {
       await discard(account.apiToken);
       throw new Error('The account changed. Sign in again.');
     }
@@ -77,11 +77,22 @@ function createDesktopSession({ state, baseUrl, service, onChange, beforeRevoke,
     return account;
   }
 
-  async function authenticate(action, email, password) {
+  async function signIn(action, request, signal) {
     if (state.serviceToken) throw new Error('Sign out before changing accounts.');
+    signal?.throwIfAborted();
     const requestGeneration = ++generation;
-    const account = await service[action]({ baseUrl, email, password });
-    return accept(account, requestGeneration, action);
+    const account = await request();
+    return accept(account, requestGeneration, action, signal);
+  }
+
+  function authenticate(action, email, password) {
+    return signIn(action, () => service[action]({ baseUrl, email, password }));
+  }
+
+  function authenticateGoogle({ code, verifier, signal }) {
+    // Let a started exchange settle after cancellation so a late device
+    // credential can be revoked instead of being silently left active.
+    return signIn('google', () => service.googleDesktop({ baseUrl, code, verifier }), signal);
   }
 
   async function deviceToken() {
@@ -128,7 +139,7 @@ function createDesktopSession({ state, baseUrl, service, onChange, beforeRevoke,
     return { remoteRevoked };
   }
 
-  return { authenticate, deviceToken, refresh, logout, invalidate, retryRevocations };
+  return { authenticate, authenticateGoogle, deviceToken, refresh, logout, invalidate, retryRevocations };
 }
 
 module.exports = { createDesktopSession };

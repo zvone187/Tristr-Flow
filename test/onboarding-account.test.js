@@ -116,6 +116,75 @@ test('repeated Return transmits one login and permits correction after rejection
   assert.equal(get('acctMsg').textContent, 'Invalid email or password');
 });
 
+test('Google opens only on request, uses the selected mode and restores the existing setup flow', async () => {
+  for (const action of ['login', 'signup']) {
+    const calls = [];
+    const response = Promise.withResolvers();
+    const { get, submit } = setup({
+      google: mode => { calls.push(mode); return response.promise; },
+      [action]: () => calls.push('email'),
+    });
+    await tick();
+    if (action === 'signup') await get('btnSignup').emit('click');
+    assert.deepEqual(calls, []);
+    const pending = get('btnGoogle').emit('click');
+    assert.equal(get('googleWait').hidden, false);
+    assert.equal(get('btnCancelGoogle').focused, true);
+    for (const id of ['btnLogin', 'btnSignup', 'btnGoogle', 'email', 'pass', 'btnAuthSubmit']) {
+      assert.equal(get(id).disabled, true, id);
+    }
+    await get('btnGoogle').emit('click');
+    await submit();
+    assert.deepEqual(calls, [action]);
+    response.resolve({ ok: true, email: 'google@example.test' });
+    await pending;
+    assert.equal(get('pass').value, '');
+    assert.equal(get('step1').hidden, true);
+    assert.equal(get('setupTitle').focused, true);
+    assert.equal(get('who').textContent, 'google@example.test');
+  }
+});
+
+test('Google cancellation and timeouts allow a retry or switching to email', async () => {
+  const pending = Promise.withResolvers();
+  let starts = 0;
+  let cancels = 0;
+  const { get, submit } = setup({
+    google: async () => ++starts === 1 ? pending.promise : { ok: false, error: 'Sign-in timed out.' },
+    cancelGoogle() { cancels++; pending.resolve({ ok: false, cancelled: true }); },
+    login: async email => ({ ok: true, email }),
+  });
+  await tick();
+  const first = get('btnGoogle').emit('click');
+  get('btnCancelGoogle').emit('click');
+  get('btnCancelGoogle').emit('click');
+  await first;
+  assert.equal(cancels, 1);
+  assert.match(get('acctMsg').textContent, /cancelled/);
+  assert.equal(get('googleWait').hidden, true);
+  assert.equal(get('btnGoogle').focused, true);
+  await get('btnGoogle').emit('click');
+  assert.match(get('acctMsg').textContent, /timed out/);
+  assert.equal(get('btnAuthSubmit').disabled, false);
+  await submit();
+  assert.equal(get('who').textContent, 'user@example.test');
+});
+
+test('leaving the page cancels an outstanding browser request', async () => {
+  const response = Promise.withResolvers();
+  let cancels = 0;
+  const { get, window } = setup({
+    google: () => response.promise,
+    cancelGoogle() { cancels++; response.resolve({ ok: false, cancelled: true }); },
+  });
+  await tick();
+  const pending = get('btnGoogle').emit('click');
+  window.dispatchEvent(new Event('pagehide'));
+  await pending;
+  assert.equal(cancels, 1);
+  assert.equal(get('step1').hidden, false);
+});
+
 test('reopening setup restores the signed-in account without reentering a password', async () => {
   const { get } = setup({
     account: async () => ({ mode: 'service', email: 'saved@example.test' }),

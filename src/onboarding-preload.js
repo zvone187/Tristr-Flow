@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('onb', {
   },
   login: (email, password) => ipcRenderer.invoke('account:login', { email, password, source: 'onboarding' }),
   signup: (email, password) => ipcRenderer.invoke('account:signup', { email, password, source: 'onboarding' }),
+  google: action => ipcRenderer.invoke('account:google', action),
+  cancelGoogle: () => ipcRenderer.send('account:cancelGoogle'),
   logout: () => ipcRenderer.invoke('account:logout', { source: 'onboarding' }),
   curatedVoices: () => ipcRenderer.invoke('voices:curated'),
   preview: (voiceId, speed) => ipcRenderer.invoke('settings:preview', { voiceId, speed, source: 'onboarding' }),

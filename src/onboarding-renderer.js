@@ -12,6 +12,9 @@ const acctMsgEl = $('acctMsg');
 const btnSignup = $('btnSignup');
 const btnLogin = $('btnLogin');
 const btnAuthSubmit = $('btnAuthSubmit');
+const btnGoogle = $('btnGoogle');
+const googleWait = $('googleWait');
+const btnCancelGoogle = $('btnCancelGoogle');
 const btnSignOut = $('btnSignOut');
 const logoutMessage = $('logoutMessage');
 
@@ -103,13 +106,48 @@ function selectAccountAction(action) {
 }
 
 function setAccountBusy(busy) {
-  for (const button of [btnAuthSubmit, btnSignup, btnLogin]) {
-    button.disabled = busy;
+  for (const control of [btnAuthSubmit, btnSignup, btnLogin, btnGoogle, emailEl, passEl]) {
+    control.disabled = busy;
   }
 }
 
 btnLogin.addEventListener('click', () => selectAccountAction('login'));
 btnSignup.addEventListener('click', () => selectAccountAction('signup'));
+btnGoogle.addEventListener('click', async () => {
+  if (btnGoogle.disabled || step1.hidden) return;
+  acctMsg('');
+  setAccountBusy(true);
+  btnGoogle.hidden = true;
+  googleWait.hidden = false;
+  btnCancelGoogle.disabled = false;
+  btnCancelGoogle.focus();
+  try {
+    const result = await window.onb.google(accountAction);
+    if (result.ok) {
+      passEl.value = '';
+      goStep2(result.email);
+    } else if (result.cancelled) {
+      acctMsg('Google sign-in cancelled.');
+    } else {
+      acctMsg(result.error || 'Google sign-in failed. Please try again.', true);
+    }
+  } catch {
+    acctMsg('Google sign-in failed. Please try again or use email.', true);
+  } finally {
+    setAccountBusy(false);
+    googleWait.hidden = true;
+    btnGoogle.hidden = false;
+    if (!step1.hidden) btnGoogle.focus();
+  }
+});
+btnCancelGoogle.addEventListener('click', () => {
+  if (googleWait.hidden || btnCancelGoogle.disabled) return;
+  btnCancelGoogle.disabled = true;
+  window.onb.cancelGoogle();
+});
+window.addEventListener('pagehide', () => {
+  if (!googleWait.hidden) window.onb.cancelGoogle();
+});
 $('accountForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (btnAuthSubmit.disabled) return;

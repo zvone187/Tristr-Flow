@@ -66,6 +66,10 @@ function signup({ baseUrl, email, password }) {
   return deviceSession({ baseUrl, path: '/api/auth/signup', body: { email, password } });
 }
 
+function googleDesktop({ baseUrl, code, verifier }) {
+  return deviceSession({ baseUrl, path: '/api/auth/google/desktop', body: { code, verifier } });
+}
+
 function exchangeSession({ baseUrl, token }) {
   return deviceSession({ baseUrl, path: '/api/auth/desktop-session', token });
 }
@@ -226,4 +230,4 @@ function serviceSynthesize(options) {
   });
 }
 
-module.exports = { login, signup, exchangeSession, logout, revokeProof, me, listServiceVoices, serviceStream, serviceSynthesize, previewError };
+module.exports = { login, signup, googleDesktop, exchangeSession, logout, revokeProof, me, listServiceVoices, serviceStream, serviceSynthesize, previewError };

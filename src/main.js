@@ -33,6 +33,7 @@ const { createUpdateController } = require('./update');
 const { restoreVoice, mergeVoices, CURATED, isFishVoice } = require('./voices');
 const { segmentsForVoice } = require('./speech-segments');
 const { createDesktopSession } = require('./desktop-session');
+const { signInWithGoogle } = require('./google-signin');
 const settingsStore = require('./settings');
 const localserver = require('./localserver');
 const mediaCtl = require('./media');
@@ -73,6 +74,7 @@ let repairInProgress = null;
 let session = null;
 let extensionBridge = null;
 let accountRequests = new AbortController();
+let googleSignIn = null;
 
 function maybePauseMusic() {
   if (state.pauseMusic && !musicPausePromise) musicPausePromise = mediaCtl.pauseMusic();
@@ -615,7 +617,9 @@ function openOnboarding(source = 'system') {
     },
   });
   onboardingWin.loadFile(path.join(__dirname, 'onboarding.html'));
+  onboardingWin.webContents.on('render-process-gone', () => googleSignIn?.abort());
   onboardingWin.on('closed', () => {
+    googleSignIn?.abort();
     captureAnalytics('window_closed', { surface: 'onboarding' });
     onboardingWin = null;
   });
@@ -1219,10 +1223,13 @@ ipcMain.handle('onboarding:account', () => ({
   email: state.serviceToken ? state.serviceEmail || '' : '',
 }));
 
-// Only the setup window can invoke system settings and consent to a repair.
-function isSetupSender(event) {
-  return state?.serviceToken && onboardingWin && !onboardingWin.isDestroyed() &&
+function isOnboardingSender(event) {
+  return onboardingWin && !onboardingWin.isDestroyed() &&
     event.sender === onboardingWin.webContents && event.senderFrame === event.sender.mainFrame;
+}
+// Only the signed-in setup window can invoke system settings and consent to a repair.
+function isSetupSender(event) {
+  return state?.serviceToken && isOnboardingSender(event);
 }
 ipcMain.handle('accessibility:status', (event) => isSetupSender(event) ? accessibility.check() : 'unavailable');
 ipcMain.handle('accessibility:open', (event) => isSetupSender(event)
@@ -1275,24 +1282,59 @@ ipcMain.handle('account:openBilling', async () => {
   return { ok: true };
 });
 
+async function completeAuthentication(action, source, request) {
+  const signal = accountRequests.signal;
+  try {
+    const account = await request();
+    captureAnalytics('account_action_completed', {
+      action, outcome: 'success', account_mode: accountMode(), surface: source,
+    });
+    void accessibility.request();
+    return { ok: true, email: account.email, creditsMicros: account.creditsMicros };
+  } catch (error) {
+    if (error.name === 'AbortError') return { ok: false, cancelled: true };
+    if (!signal.aborted) captureAnalytics('account_action_completed', {
+      action, outcome: 'failed', surface: source, error_name: error.name,
+    });
+    return { ok: false, error: error.message };
+  }
+}
+
 for (const action of ['login', 'signup']) {
-  ipcMain.handle('account:' + action, async (_event, { email, password, source = 'onboarding' }) => {
-    const signal = accountRequests.signal;
-    try {
-      const account = await session.authenticate(action, email, password);
-      captureAnalytics('account_action_completed', {
-        action, outcome: 'success', account_mode: accountMode(), surface: source,
-      });
-      void accessibility.request();
-      return { ok: true, email: account.email, creditsMicros: account.creditsMicros };
-    } catch (error) {
-      if (!signal.aborted) captureAnalytics('account_action_completed', {
-        action, outcome: 'failed', surface: source, error_name: error.name,
-      });
-      return { ok: false, error: error.message };
-    }
+  ipcMain.handle('account:' + action, (_event, { email, password, source = 'onboarding' }) => {
+    if (googleSignIn) return { ok: false, error: 'Cancel Google sign-in before continuing with email.' };
+    return completeAuthentication(action, source, () => session.authenticate(action, email, password));
   });
 }
+
+ipcMain.handle('account:google', async (event, action) => {
+  if (!isOnboardingSender(event) || state.serviceToken || googleSignIn ||
+      (action !== 'login' && action !== 'signup')) {
+    return { ok: false, error: 'Google sign-in is unavailable. Reopen setup to try again.' };
+  }
+  const controller = new AbortController();
+  googleSignIn = controller;
+  try {
+    return await completeAuthentication(action, 'onboarding', async () => {
+      const account = await signInWithGoogle({
+        action, baseUrl: config.serviceBaseUrl, signal: controller.signal,
+        openExternal: url => shell.openExternal(url),
+        exchange: session.authenticateGoogle,
+      });
+      if (onboardingWin && !onboardingWin.isDestroyed()) {
+        app.focus({ steal: true });
+        onboardingWin.show();
+        onboardingWin.focus();
+      }
+      return account;
+    });
+  } finally {
+    googleSignIn = null;
+  }
+});
+ipcMain.on('account:cancelGoogle', event => {
+  if (isOnboardingSender(event)) googleSignIn?.abort();
+});
 
 ipcMain.handle('account:logout', async (_event, { source = 'preferences' } = {}) => {
   captureAnalytics('account_action_completed', {
@@ -1691,6 +1733,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 });
 
 app.on('will-quit', () => {
+  googleSignIn?.abort();
   accessibility?.stopWatching();
   if (shortcutHealthTimer) clearInterval(shortcutHealthTimer);
   if (shortcutManager) shortcutManager.dispose();

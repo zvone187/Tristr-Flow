@@ -41,7 +41,7 @@ test('exchange and logout use the authenticated desktop endpoints and reject per
   const requests = [];
   const server = http.createServer((req, res) => {
     requests.push([req.method, req.url, req.headers.authorization, req.headers['x-tristr-client']]);
-    if (req.url === '/api/auth/login' || req.url === '/api/auth/signup') {
+    if (req.url === '/api/auth/login' || req.url === '/api/auth/signup' || req.url === '/api/auth/google/desktop') {
       res.end(JSON.stringify({ apiToken: 'permanent-token' }));
     } else if (req.url === '/api/auth/desktop-session') {
       res.end(JSON.stringify({ apiToken: 'tfdesk_rotated' }));
@@ -57,6 +57,7 @@ test('exchange and logout use the authenticated desktop endpoints and reject per
   const credentials = { baseUrl, email: 'qa@example.test', password: 'test' };
   await assert.rejects(service.login(credentials), /desktop session/i);
   await assert.rejects(service.signup(credentials), /desktop session/i);
+  await assert.rejects(service.googleDesktop({ baseUrl, code: 'code', verifier: 'verifier' }), /desktop session/i);
   const { apiToken } = await service.exchangeSession({ baseUrl, token: 'permanent-token' });
   await service.logout({ baseUrl, token: apiToken });
   assert.deepEqual(requests.slice(-2), [

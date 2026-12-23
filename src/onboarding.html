@@ -33,6 +33,15 @@
             <button id="btnLogin" type="button" aria-pressed="true">Sign in</button>
             <button id="btnSignup" type="button" aria-pressed="false">Create account</button>
           </div>
+          <button type="button" id="btnGoogle">
+            <img src="ui/google-g.png" width="20" height="20" alt="" draggable="false" />
+            Continue with Google
+          </button>
+          <div id="googleWait" hidden>
+            <span role="status">Continue in your browser.</span>
+            <button type="button" id="btnCancelGoogle" class="ghost">Cancel</button>
+          </div>
+          <div class="alternative">or use email</div>
           <form id="accountForm">
             <label for="email">Email</label>
             <input id="email" type="email" placeholder="you@example.com" autocomplete="username" required autofocus />
