@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -18,6 +20,7 @@ test('release metadata is consistent for the current version', () => {
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(pkg.build.artifactName, 'Tristr-Flow-${version}-${arch}.${ext}');
   assert.equal(pkg.build.afterPack, 'scripts/after-pack.js');
+  assert.equal(pkg.build.mac.extendInfo.ElectronSquirrelPreventDowngrades, true);
 });
 
 test('unsigned macOS releases receive a complete ad-hoc bundle signature', () => {
@@ -90,6 +93,67 @@ test('production releases require Developer ID signing and Apple notarization', 
   assert.match(workflow, /--config\.mac\.hardenedRuntime=true/);
   assert.match(workflow, /--config\.forceCodeSigning=true/);
   assert.match(workflow, /codesign --verify --deep --strict/);
+  assert.match(workflow, /test "\$team_id" = "\$MAC_DEVELOPER_TEAM_ID"/);
   assert.match(workflow, /spctl --assess --type execute/);
   assert.match(workflow, /xcrun stapler validate/);
+});
+
+test('the release verifies the updater ZIP and publishes its metadata and blockmaps', () => {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+  const metadataStep = workflow.indexOf('- name: Verify macOS update metadata');
+  const publishStep = workflow.indexOf('- name: Publish verified GitHub release');
+  assert.ok(metadataStep > 0 && publishStep > metadataStep);
+  assert.match(workflow.slice(0, publishStep), /ditto -x -k "\$zip_path" "\$zip_dir"\s+verify_bundle "\$zip_dir\/Tristr Flow\.app"/);
+
+  const publisher = workflow.slice(publishStep);
+  for (const artifact of [
+    '"$artifact_base.dmg"',
+    '"$artifact_base.zip"',
+    '"$artifact_base.dmg.blockmap"',
+    '"$artifact_base.zip.blockmap"',
+    'dist/latest-mac.yml',
+  ]) {
+    assert.ok(publisher.includes(artifact), `Missing release asset: ${artifact}`);
+  }
+});
+
+test('release metadata verification rejects a mismatched update artifact', (t) => {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+  const validation = workflow.match(/- name: Verify macOS update metadata\s+run: \|\s+node <<'NODE'\n([\s\S]*?)\n\s+NODE/);
+  assert.ok(validation);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tristr-flow-release-test-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const dist = path.join(directory, 'dist');
+  const resources = path.join(dist, 'mac-arm64', 'Tristr Flow.app', 'Contents', 'Resources');
+  fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(resources, 'app-update.yml'), 'provider: github\nowner: zvone187\nrepo: Tristr-Flow\n');
+
+  const files = ['zip', 'dmg'].map((extension) => {
+    const url = `Tristr-Flow-0.1.9-arm64.${extension}`;
+    const bytes = Buffer.from(`example ${extension}`);
+    fs.writeFileSync(path.join(dist, url), bytes);
+    fs.writeFileSync(path.join(dist, `${url}.blockmap`), 'example blockmap');
+    return { url, size: bytes.length, sha512: createHash('sha512').update(bytes).digest('base64') };
+  });
+  fs.writeFileSync(path.join(dist, 'latest-mac.yml'), JSON.stringify({
+    version: '0.1.9',
+    files,
+    path: files[0].url,
+    sha512: files[0].sha512,
+  }));
+  const runValidation = () => spawnSync(process.execPath, [
+    '-e', `process.chdir(${JSON.stringify(directory)});\n${validation[1]}`,
+  ], {
+    cwd: root,
+    env: { ...process.env, RELEASE_TAG: 'v0.1.9' },
+    encoding: 'utf8',
+  });
+
+  const valid = runValidation();
+  assert.equal(valid.status, 0, valid.stderr);
+  fs.writeFileSync(path.join(dist, files[0].url), 'changed zip');
+  const invalid = runValidation();
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /Unexpected artifact checksum/);
 });

@@ -1,83 +1,84 @@
 'use strict';
 
-const https = require('https');
+function createUpdateController({ updater, nativeUpdater, onChange, onError }) {
+  updater.autoDownload = false;
+  // After the user requests a download, stage it through Squirrel so it
+  // verifies the app signature before we offer to restart.
+  updater.autoInstallOnAppQuit = true;
+  updater.allowPrerelease = false;
+  updater.allowDowngrade = false;
 
-// Lightweight update check: asks GitHub for the latest published release of the
-// (open-source) desktop repo and compares it to the running version. No silent
-// install — the app just surfaces a "download" link. Works unsigned.
-
-const REPO = process.env.SPEAK_UPDATE_REPO || 'zvone187/Tristr-Flow';
-
-function parseVer(v) {
-  return String(v || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
-}
-
-// Is version `a` strictly newer than `b`?
-function isNewer(a, b) {
-  const A = parseVer(a);
-  const B = parseVer(b);
-  for (let i = 0; i < Math.max(A.length, B.length); i++) {
-    const d = (A[i] || 0) - (B[i] || 0);
-    if (d !== 0) return d > 0;
+  let state = { phase: 'idle' };
+  function changeState(next) {
+    const previous = state;
+    state = next;
+    onChange(next, previous);
   }
-  return false;
-}
 
-function fetchLatestRelease() {
-  return new Promise((resolve, reject) => {
-    const req = https.request(
-      {
-        hostname: 'api.github.com',
-        path: `/repos/${REPO}/releases/latest`,
-        method: 'GET',
-        headers: {
-          'User-Agent': 'TristrFlow-Updater',
-          Accept: 'application/vnd.github+json',
-        },
-      },
-      (res) => {
-        let data = '';
-        res.setEncoding('utf8');
-        res.on('data', (d) => (data += d));
-        res.on('end', () => {
-          if (res.statusCode === 404) return resolve(null); // no releases published yet
-          if (res.statusCode < 200 || res.statusCode >= 300) {
-            return reject(new Error(`GitHub ${res.statusCode}`));
-          }
-          try {
-            const j = JSON.parse(data);
-            resolve({
-              version: (j.tag_name || j.name || '').replace(/^v/, ''),
-              htmlUrl: j.html_url,
-              notes: j.body || '',
-              assets: (j.assets || []).map((a) => ({ name: a.name, url: a.browser_download_url })),
-            });
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }
-    );
-    req.on('error', reject);
-    req.setTimeout(15000, () => req.destroy(new Error('Update check timed out.')));
-    req.end();
+  function handleError(error) {
+    const { phase, version } = state;
+    if (phase === 'downloading') {
+      changeState({ phase: 'available', version });
+      onError('download', error);
+    } else if (phase === 'installing') {
+      changeState({ phase: 'ready', version });
+      onError('install', error);
+    }
+  }
+
+  updater.on('error', handleError);
+  updater.on('download-progress', ({ percent }) => {
+    if (state.phase !== 'downloading' || !Number.isFinite(percent)) return;
+    const rounded = Math.round(Math.max(0, Math.min(100, percent)));
+    if (rounded !== state.percent) changeState({ ...state, percent: rounded });
   });
+  nativeUpdater.on('update-downloaded', () => {
+    if (state.phase === 'downloading') changeState({ phase: 'ready', version: state.version });
+  });
+  nativeUpdater.on('update-not-available', () => {
+    if (state.phase === 'downloading') handleError(new Error('macOS did not stage the downloaded update.'));
+  });
+
+  async function check() {
+    if (state.phase !== 'idle' && state.phase !== 'available') return null;
+    const previous = state;
+    changeState({ phase: 'checking' });
+    try {
+      const result = await updater.checkForUpdates();
+      const version = result?.updateInfo?.version;
+      if (result?.isUpdateAvailable) {
+        changeState({ phase: 'available', version });
+        return { available: true, version, newlyAvailable: version !== previous.version };
+      }
+      changeState({ phase: 'idle' });
+      return result ? { available: false, version, newlyAvailable: false } : null;
+    } catch (error) {
+      changeState(previous);
+      throw error;
+    }
+  }
+
+  async function download() {
+    if (state.phase !== 'available') return;
+    changeState({ phase: 'downloading', version: state.version });
+    try {
+      await updater.downloadUpdate();
+    } catch (error) {
+      handleError(error);
+    }
+  }
+
+  function install() {
+    if (state.phase !== 'ready') return;
+    changeState({ phase: 'installing', version: state.version });
+    try {
+      updater.quitAndInstall();
+    } catch (error) {
+      handleError(error);
+    }
+  }
+
+  return { get state() { return state; }, check, download, install };
 }
 
-// Returns { available:true, version, url, notes } when a newer release exists,
-// else { available:false, version? }. Prefers a .dmg asset, falls back to the
-// release page.
-async function checkForUpdate(currentVersion) {
-  const latest = await fetchLatestRelease();
-  if (!latest || !latest.version) return { available: false };
-  if (!isNewer(latest.version, currentVersion)) return { available: false, version: latest.version };
-  const dmg = (latest.assets || []).find((a) => /\.dmg$/i.test(a.name));
-  return {
-    available: true,
-    version: latest.version,
-    url: (dmg && dmg.url) || latest.htmlUrl,
-    notes: latest.notes,
-  };
-}
-
-module.exports = { checkForUpdate, isNewer };
+module.exports = { createUpdateController };

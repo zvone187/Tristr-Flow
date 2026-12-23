@@ -2,6 +2,7 @@
 
 const {
   app,
+  autoUpdater: nativeUpdater,
   BrowserWindow,
   Tray,
   Menu,
@@ -28,7 +29,7 @@ const { loadConfig, clampSpeed, clampStability } = require('./config');
 const { getSelectedText, getFrontmostApplicationPid, probeSelectionAccessibility } = require('./selection');
 const { readClipboardContent } = require('./clipboard-content');
 const svc = require('./service');
-const updater = require('./update');
+const { createUpdateController } = require('./update');
 const { restoreVoice, mergeVoices, CURATED, isFishVoice } = require('./voices');
 const { segmentsForVoice } = require('./speech-segments');
 const { createDesktopSession } = require('./desktop-session');
@@ -55,7 +56,7 @@ let busy = false;
 let speakGen = 0; // bumped on every new request / stop, to cancel stale in-flight synthesis
 let activeStream = null; // current backend speech request
 let musicPausePromise = null; // resolves to the apps we paused; null when not paused
-let pendingUpdate = null; // { version, url } when a newer GitHub release exists
+let appUpdates = null;
 let trayMenu = null; // built menu, shown on right-click (or left-click in floating mode)
 let overlayActive = false; // a reading session is in progress (menu-bar toggle is meaningful)
 let shortcutManager = null;
@@ -189,9 +190,11 @@ function cleanTheme(t) {
   return t === 'light' || t === 'dark' ? t : 'system';
 }
 
-function notify(title, body) {
+function notify(title, body, onClick) {
   try {
-    new Notification({ title, body, silent: true }).show();
+    const notification = new Notification({ title, body, silent: !onClick });
+    if (onClick) notification.on('click', onClick);
+    notification.show();
   } catch {
     /* ignore */
   }
@@ -893,49 +896,36 @@ function setSpeedValue(val, source = 'preferences') {
   });
 }
 
-function openUpdateDownload(url, source) {
+function downloadAppUpdate(source) {
+  if (appUpdates?.state.phase !== 'available') return;
   captureAnalytics('update_download_opened', { source });
-  return shell.openExternal(url);
+  return appUpdates.download();
 }
 
-// ---- tray ----------------------------------------------------------------
+function restartForUpdate() {
+  if (appUpdates?.state.phase !== 'ready') return;
+  stopEverything('system');
+  appUpdates.install();
+}
 
-// Lightweight update check: compares the running version to the latest GitHub
-// release. If newer, surfaces a clickable notification + a tray "download" item.
-// No silent install (the app is unsigned) — one click opens the .dmg download.
 async function checkUpdates({ manual = false } = {}) {
   try {
-    const res = await updater.checkForUpdate(app.getVersion());
-    if (res && res.available) {
-      const isNewlyFound = !pendingUpdate || pendingUpdate.version !== res.version;
-      pendingUpdate = { version: res.version, url: res.url };
-      updateTrayMenu();
-      if (isNewlyFound || manual) {
-        try {
-          const n = new Notification({
-            title: `Tristr Flow ${res.version} is available`,
-            body: 'Click to download the update.',
-            silent: false,
-          });
-          n.on('click', () => openUpdateDownload(res.url, 'system'));
-          n.show();
-        } catch { /* ignore */ }
-      }
-      captureAnalytics('update_check_completed', {
-        manual,
-        outcome: 'success',
-        available: true,
-      });
-    } else {
-      pendingUpdate = null;
-      updateTrayMenu();
-      if (manual) notify('You’re up to date', `Tristr Flow ${app.getVersion()} is the latest version.`);
-      captureAnalytics('update_check_completed', {
-        manual,
-        outcome: 'success',
-        available: false,
-      });
+    const result = await appUpdates.check();
+    if (!result) return;
+    if (result.available && (result.newlyAvailable || manual)) {
+      notify(
+        `Tristr Flow ${result.version} is available`,
+        'Click to download the update.',
+        () => downloadAppUpdate('system')
+      );
+    } else if (!result.available && manual) {
+      notify('You’re up to date', `Tristr Flow ${app.getVersion()} is the latest version.`);
     }
+    captureAnalytics('update_check_completed', {
+      manual,
+      outcome: 'success',
+      available: result.available,
+    });
   } catch (e) {
     captureAnalytics('update_check_completed', {
       manual,
@@ -946,6 +936,49 @@ async function checkUpdates({ manual = false } = {}) {
     if (manual) notify('Update check failed', String(e.message || e));
   }
 }
+
+function startUpdateChecks() {
+  if (!app.isPackaged || process.platform !== 'darwin') return;
+  const { autoUpdater } = require('electron-updater');
+  appUpdates = createUpdateController({
+    updater: autoUpdater,
+    nativeUpdater,
+    onChange(next, previous) {
+      updateTrayMenu();
+      if (next.phase === 'ready' && previous.phase === 'downloading') {
+        notify(`Tristr Flow ${next.version} is ready`, 'Click to restart and install the update.', restartForUpdate);
+      }
+    },
+    onError(action, error) {
+      console.warn(`[updater] ${action} failed:`, error.message);
+      const step = action === 'download' ? 'Download Update' : 'Restart to Install';
+      notify(`Update ${action} failed`, `Choose ${step} in the Tristr Flow menu to try again.`);
+    },
+  });
+  setTimeout(checkUpdates, 8000);
+  setInterval(checkUpdates, 6 * 60 * 60 * 1000);
+}
+
+function updateMenuItem(update) {
+  switch (update?.phase) {
+    case 'available':
+      return { label: `Download Update ${update.version}`, click: () => downloadAppUpdate('tray') };
+    case 'downloading': {
+      const label = update.percent == null ? 'Downloading Update…'
+        : update.percent === 100 ? 'Verifying Update…'
+        : `Downloading Update… ${update.percent}%`;
+      return { label, enabled: false };
+    }
+    case 'ready':
+      return { label: `Restart to Install ${update.version}`, click: restartForUpdate };
+    case 'installing':
+      return { label: 'Restarting to Install…', enabled: false };
+    default:
+      return null;
+  }
+}
+
+// ---- tray ----------------------------------------------------------------
 
 function updateTrayMenu() {
   if (!tray) return;
@@ -1004,12 +1037,9 @@ function updateTrayMenu() {
   }));
 
   const template = [];
-  if (pendingUpdate) {
-    template.push(
-      { label: `⬆︎  Update available — get ${pendingUpdate.version}…`, click: () => openUpdateDownload(pendingUpdate.url, 'tray') },
-      { type: 'separator' }
-    );
-  }
+  const update = appUpdates?.state;
+  const installItem = updateMenuItem(update);
+  if (installItem) template.push(installItem, { type: 'separator' });
   template.push(
     { label: 'Tristr Flow', enabled: false },
     {
@@ -1067,10 +1097,16 @@ function updateTrayMenu() {
       label: state.serviceToken ? `Signed in as ${state.serviceEmail || 'Tristr Flow user'}` : 'Sign in to Tristr Flow',
       click: () => state.serviceToken ? openSettings('tray', 'account') : openOnboarding('tray'),
     },
-    { type: 'separator' },
-    { label: 'Check for Updates…', click: () => checkUpdates({ manual: true }) },
-    { label: 'Quit Tristr Flow', click: () => app.quit() }
+    { type: 'separator' }
   );
+  if (update) {
+    template.push({
+      label: update.phase === 'checking' ? 'Checking for Updates…' : 'Check for Updates…',
+      enabled: update.phase === 'idle' || update.phase === 'available',
+      click: () => checkUpdates({ manual: true }),
+    });
+  }
+  template.push({ label: 'Quit Tristr Flow', click: () => app.quit() });
   trayMenu = Menu.buildFromTemplate(template); // shown via popUpContextMenu (see createTray)
 }
 
@@ -1598,6 +1634,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 
   createOverlay();
   const reg = registerHotkeys();
+  startUpdateChecks();
   createTray();
   // Localhost bridge for the Chrome extension's in-page highlighting.
   try {
@@ -1651,10 +1688,6 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   }
 
   if (state.serviceToken) void session.refresh().catch(() => {});
-
-  // Check for a newer release shortly after launch, then periodically.
-  setTimeout(() => checkUpdates(), 8000);
-  setInterval(() => checkUpdates(), 6 * 60 * 60 * 1000);
 });
 
 app.on('will-quit', () => {

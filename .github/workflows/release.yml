@@ -16,6 +16,7 @@ permissions:
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  MAC_DEVELOPER_TEAM_ID: RM6AG38FWP
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -113,28 +114,70 @@ jobs:
           set -euo pipefail
 
           app_path="dist/mac-arm64/Tristr Flow.app"
-          dmg_path="$(find dist -maxdepth 1 -name 'Tristr-Flow-*-arm64.dmg' -print -quit)"
-          test -d "$app_path"
-          test -f "$dmg_path"
+          artifact_base="dist/Tristr-Flow-${RELEASE_TAG#v}-arm64"
+          dmg_path="$artifact_base.dmg"
+          zip_path="$artifact_base.zip"
 
-          codesign --verify --deep --strict --verbose=2 "$app_path"
-          spctl --assess --type execute --verbose=4 "$app_path"
-          xcrun stapler validate "$app_path"
+          verify_bundle() {
+            local team_id
+            codesign --verify --deep --strict --verbose=2 "$1"
+            team_id="$(codesign --display --verbose=4 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+            test "$team_id" = "$MAC_DEVELOPER_TEAM_ID"
+            spctl --assess --type execute --verbose=4 "$1"
+            xcrun stapler validate "$1"
+          }
+
+          verify_bundle "$app_path"
           hdiutil verify "$dmg_path"
 
-          mount_dir="$(mktemp -d "${RUNNER_TEMP}/tristr-flow-dmg.XXXXXX")"
+          verify_dir="$(mktemp -d "${RUNNER_TEMP}/tristr-flow-verify.XXXXXX")"
+          mount_dir="$verify_dir/dmg"
+          zip_dir="$verify_dir/zip"
+          mkdir "$mount_dir" "$zip_dir"
           cleanup() {
             hdiutil detach "$mount_dir" >/dev/null 2>&1 || true
-            rmdir "$mount_dir" 2>/dev/null || true
+            rm -rf "$verify_dir"
           }
           trap cleanup EXIT
 
           hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir"
-          mounted_app="$mount_dir/Tristr Flow.app"
-          codesign --verify --deep --strict --verbose=2 "$mounted_app"
-          spctl --assess --type execute --verbose=4 "$mounted_app"
-          xcrun stapler validate "$mounted_app"
+          verify_bundle "$mount_dir/Tristr Flow.app"
+          ditto -x -k "$zip_path" "$zip_dir"
+          verify_bundle "$zip_dir/Tristr Flow.app"
+          test -s "$zip_dir/Tristr Flow.app/Contents/Resources/app-update.yml"
           shasum -a 256 "$dmg_path"
+
+      - name: Verify macOS update metadata
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { createHash } = require('node:crypto');
+          const { readFileSync, statSync } = require('node:fs');
+          const { load } = require('js-yaml');
+
+          const version = process.env.RELEASE_TAG.slice(1);
+          const artifactBase = `Tristr-Flow-${version}-arm64`;
+          const providerPath = 'dist/mac-arm64/Tristr Flow.app/Contents/Resources/app-update.yml';
+          const provider = load(readFileSync(providerPath, 'utf8'));
+          assert.equal(provider.provider, 'github');
+          assert.equal(`${provider.owner}/${provider.repo}`, 'zvone187/Tristr-Flow');
+          const manifest = load(readFileSync('dist/latest-mac.yml', 'utf8'));
+          assert.equal(manifest.version, version);
+          assert.equal(manifest.path, `${artifactBase}.zip`);
+          assert.equal(manifest.files.length, 2);
+
+          for (const extension of ['zip', 'dmg']) {
+            const name = `${artifactBase}.${extension}`;
+            const entry = manifest.files.find(({ url }) => url === name);
+            assert.ok(entry, `Missing ${name} from the update manifest`);
+            const bytes = readFileSync(`dist/${name}`);
+            assert.equal(entry.size, bytes.length, `Unexpected artifact size for ${name}`);
+            const digest = createHash('sha512').update(bytes).digest('base64');
+            assert.equal(entry.sha512, digest, `Unexpected artifact checksum for ${name}`);
+            assert.ok(statSync(`dist/${name}.blockmap`).size, `Empty blockmap for ${name}`);
+            if (extension === 'zip') assert.equal(manifest.sha512, digest);
+          }
+          NODE
 
       - name: Publish verified GitHub release
         shell: bash
@@ -142,9 +185,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          artifacts=(dist/Tristr-Flow-*-arm64.dmg dist/Tristr-Flow-*-arm64.zip)
+          artifact_base="dist/Tristr-Flow-${RELEASE_TAG#v}-arm64"
+          artifacts=(
+            "$artifact_base.dmg"
+            "$artifact_base.zip"
+            "$artifact_base.dmg.blockmap"
+            "$artifact_base.zip.blockmap"
+          )
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${artifacts[@]}" --clobber
+            gh release upload "$RELEASE_TAG" dist/latest-mac.yml --clobber
           else
-            gh release create "$RELEASE_TAG" "${artifacts[@]}" --title "$RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" "${artifacts[@]}" dist/latest-mac.yml --title "$RELEASE_TAG" --generate-notes
           fi

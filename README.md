@@ -116,6 +116,12 @@ Open **Preferences** to view the balance shared with your Tristr Flow account. R
 
 If Accessibility is enabled but the app still cannot read a selection, open **Setup** from the menu bar. Expand **Already enabled in System Settings?**, select **Repair permission**, confirm, then enable the installed app again. This clears only Tristr Flow's Accessibility permission. It preserves account details, other permissions and settings. If macOS prevents the reset, remove the old entry in Accessibility settings and add the copy in Applications using **+**.
 
+### Updates
+
+Open the Tristr Flow menu and choose **Check for Updates…** to check immediately. When an update is available, choose **Download Update**. After macOS verifies the signed update, choose **Restart to Install** to apply it and reopen Tristr Flow. You can also quit and reopen the app after the update is ready.
+
+If your copy opens a browser when you download an update, install the [latest signed DMG](https://github.com/zvone187/Tristr-Flow/releases/latest) once to get the in-app updater.
+
 ### Run from source
 
 ```bash
