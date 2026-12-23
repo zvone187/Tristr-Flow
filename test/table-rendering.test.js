@@ -114,6 +114,41 @@ test('table rendering still strips active content and preserves ordinary formatt
   assert.ok(descendants(result.fragment, 'span').some((span) => span.className.includes('i')));
 });
 
+test('copied posts keep line breaks across spans and links with aligned speech text', () => {
+  const post = element('div',
+    element('span', text('First line\n\n')),
+    element('a', text('#Update')),
+    element('span', text('\nLast line')),
+  );
+  post.style = { whiteSpaceCollapse: 'preserve' };
+
+  const result = buildRich(element('body', post));
+  const paragraph = descendants(result.fragment, 'div')[0];
+  assert.deepEqual(paragraph.childNodes.map((node) => node.tagName || node.nodeValue), [
+    'SPAN', ' ', 'SPAN', 'BR', 'BR', 'SPAN', 'BR', 'SPAN', ' ', 'SPAN',
+  ]);
+  assert.equal(result.words[2].el.className, 'word link');
+  assert.equal(result.text, 'First line #Update Last line');
+  assert.deepEqual(Array.from(result.charToWord), [
+    0, 0, 0, 0, 0, -1,
+    1, 1, 1, 1, -1,
+    2, 2, 2, 2, 2, 2, 2, -1,
+    3, 3, 3, 3, -1,
+    4, 4, 4, 4,
+  ]);
+});
+
+test('explicit HTML breaks stay visible while ordinary source newlines collapse', () => {
+  const result = buildRich(element('body', element('p',
+    text('One\n two '), element('br'), element('br'), text('\n three'),
+  )));
+  const paragraph = descendants(result.fragment, 'p')[0];
+  assert.deepEqual(paragraph.childNodes.map((node) => node.tagName || node.nodeValue), [
+    'SPAN', ' ', 'SPAN', 'BR', 'BR', 'SPAN',
+  ]);
+  assert.equal(result.text, 'One two three');
+});
+
 test('clipboard reading keeps HTML alongside plain text and accepts HTML-only content', () => {
   const { readClipboardContent } = require('../src/clipboard-content');
   const html = '<table><tr><td>one</td><td>two</td></tr></table>';

@@ -39,6 +39,7 @@
     'TEMPLATE', 'SOURCE', 'VIDEO', 'AUDIO', 'CANVAS', 'HEAD',
     'TITLE', 'AREA', 'MAP', 'FRAME', 'FRAMESET', 'APPLET',
   ]);
+  const PRESERVE_BREAKS = new Set(['preserve', 'preserve-breaks', 'break-spaces']);
 
   function imageSource(raw) {
     const value = String(raw || '').trim();
@@ -66,7 +67,7 @@
       curWord: null,
       curFirst: -1,
       pendingSep: false,
-      blockHasContent: false,
+      lineHasContent: false,
     };
     let doc;
     try {
@@ -75,7 +76,7 @@
       return null;
     }
     if (!doc || !doc.body) return null;
-    walk(doc.body, root, [], st);
+    walk(doc.body, root, [], st, preservesBreaks(doc.body, false));
     endWord(st);
     return { fragment: root, text: st.canonical, charToWord: st.charToWord, words: st.words };
   }
@@ -94,13 +95,29 @@
     if (st.canonical.length > 0) {
       st.charToWord[st.canonical.length] = -1;
       st.canonical += ' ';
-      if (st.blockHasContent) outParent.appendChild(document.createTextNode(' '));
+      if (st.lineHasContent) outParent.appendChild(document.createTextNode(' '));
     }
     st.pendingSep = false;
   }
 
-  function emitText(text, outParent, fmt, st) {
+  function preservesBreaks(node, inherited) {
+    // Chromium clipboard HTML can serialize white-space as this longhand.
+    // Use its value for whitespace handling without copying any CSS.
+    const collapse = node.style?.whiteSpaceCollapse;
+    if (collapse === 'collapse') return false;
+    return PRESERVE_BREAKS.has(collapse) || node.tagName === 'PRE' || inherited;
+  }
+
+  function emitBreak(outParent, st) {
+    endWord(st);
+    st.pendingSep = true;
+    st.lineHasContent = false;
+    outParent.appendChild(document.createElement('br'));
+  }
+
+  function emitText(text, outParent, fmt, st, keepBreaks) {
     for (const ch of text) {
+      if (keepBreaks && ch === '\n') { emitBreak(outParent, st); continue; }
       if (/\s/.test(ch)) { st.pendingSep = true; continue; }
       flushSep(st, outParent);
       if (!st.curWord) {
@@ -112,16 +129,16 @@
       st.curWord.textContent += ch;
       st.charToWord[st.canonical.length] = st.words.length;
       st.canonical += ch;
-      st.blockHasContent = true;
+      st.lineHasContent = true;
     }
   }
 
-  function walk(node, outParent, fmt, st) {
+  function walk(node, outParent, fmt, st, keepBreaks) {
     const kids = node.childNodes;
     for (let i = 0; i < kids.length; i++) {
       const child = kids[i];
       if (child.nodeType === 3) {
-        emitText(child.nodeValue || '', outParent, fmt, st);
+        emitText(child.nodeValue || '', outParent, fmt, st, keepBreaks);
       } else if (child.nodeType === 1) {
         const tag = child.tagName;
         if (DROP.has(tag)) continue;
@@ -139,7 +156,8 @@
           outParent.appendChild(img);
           continue;
         }
-        if (tag === 'BR') { endWord(st); st.pendingSep = true; continue; }
+        if (tag === 'BR') { emitBreak(outParent, st); continue; }
+        const childKeepsBreaks = preservesBreaks(child, keepBreaks);
         if (BLOCK.has(tag)) {
           endWord(st);
           st.pendingSep = true;
@@ -152,16 +170,16 @@
           } else {
             outParent.appendChild(el);
           }
-          const saved = st.blockHasContent;
-          st.blockHasContent = false;
-          walk(child, el, fmt, st);
+          const saved = st.lineHasContent;
+          st.lineHasContent = false;
+          walk(child, el, fmt, st, childKeepsBreaks);
           endWord(st);
           st.pendingSep = true;
-          st.blockHasContent = saved;
+          st.lineHasContent = saved;
         } else if (INLINE.has(tag)) {
-          walk(child, outParent, fmt.concat([INLINE.get(tag)]), st);
+          walk(child, outParent, fmt.concat([INLINE.get(tag)]), st, childKeepsBreaks);
         } else {
-          walk(child, outParent, fmt, st); // unwrap unknown inline
+          walk(child, outParent, fmt, st, childKeepsBreaks); // unwrap unknown inline
         }
       }
     }
