@@ -10,6 +10,10 @@ on:
         description: Existing release tag to build without moving it
         required: true
         type: string
+      intel_builder:
+        description: Cross-build for Apple Silicon on an Intel Mac if ARM runners are unavailable
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -25,7 +29,7 @@ concurrency:
 jobs:
   release:
     name: Build, notarize, and publish arm64 macOS release
-    runs-on: macos-latest
+    runs-on: ${{ inputs.intel_builder && 'macos-15-intel' || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - name: Validate release tag
@@ -120,6 +124,8 @@ jobs:
 
           verify_bundle() {
             local team_id
+            lipo "$1/Contents/MacOS/Tristr Flow" -verify_arch arm64
+            lipo "$1/Contents/Resources/bin/mediactl" -verify_arch arm64
             codesign --verify --deep --strict --verbose=2 "$1"
             team_id="$(codesign --display --verbose=4 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
             test "$team_id" = "$MAC_DEVELOPER_TEAM_ID"

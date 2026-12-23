@@ -65,6 +65,19 @@ test('release recovery uses a fixed signing tool and the immutable requested tag
   }
 });
 
+test('release recovery can cross-build with an Intel host and checks both arm64 binaries', () => {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+  const config = require('js-yaml').load(workflow);
+  const fallback = config.on.workflow_dispatch.inputs.intel_builder;
+  assert.equal(fallback.type, 'boolean');
+  assert.equal(fallback.default, false);
+  assert.equal(config.jobs.release['runs-on'], "${{ inputs.intel_builder && 'macos-15-intel' || 'macos-latest' }}");
+  assert.ok(workflow.includes('swiftc -target arm64-apple-macos'));
+  for (const file of ['MacOS/Tristr Flow', 'Resources/bin/mediactl']) {
+    assert.ok(workflow.includes(`lipo "$1/Contents/${file}" -verify_arch arm64`));
+  }
+});
+
 test('tagged releases validate before publishing the arm64 macOS app', () => {
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
   assert.match(workflow, /push:\s*\n\s+tags:\s*\n\s+- ['"]v\*['"]/);
