@@ -547,32 +547,38 @@ function stopEverything(source = 'system') {
 
 // ---- settings window -----------------------------------------------------
 
-function openSettings(source = 'system') {
+function openSettings(source = 'system', panel) {
   if (!state.serviceToken) return openOnboarding(source);
   captureAnalytics('window_opened', { surface: 'preferences', source });
   if (settingsWin && !settingsWin.isDestroyed()) {
+    if (panel) {
+      const contents = settingsWin.webContents;
+      const navigate = () => contents.send('settings:panel', panel);
+      if (contents.isLoadingMainFrame()) contents.once('did-finish-load', navigate);
+      else navigate();
+    }
     settingsWin.show();
     settingsWin.focus();
     return;
   }
   settingsWin = new BrowserWindow({
-    width: 640,
-    height: 680,
+    width: 896,
+    height: 664,
     minWidth: 320,
     minHeight: 300,
-    title: 'Tristr Flow — Preferences',
+    title: 'Tristr Flow Preferences',
     resizable: true,
     minimizable: true,
     maximizable: false,
     fullscreenable: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#211d1a' : '#faf9f6',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#211d1a' : '#fcfaf6',
     webPreferences: {
       preload: path.join(__dirname, 'settings-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
-  settingsWin.loadFile(path.join(__dirname, 'settings.html'));
+  settingsWin.loadFile(path.join(__dirname, 'settings.html'), { hash: panel || 'voices' });
   settingsWin.on('closed', () => {
     captureAnalytics('window_closed', { surface: 'preferences' });
     settingsWin = null;
@@ -591,14 +597,14 @@ function openOnboarding(source = 'system') {
     return;
   }
   onboardingWin = new BrowserWindow({
-    width: 500,
-    height: 660,
+    width: 820,
+    height: 610,
     title: 'Welcome to Tristr Flow',
     resizable: false,
     minimizable: true,
     maximizable: false,
     fullscreenable: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#211d1a' : '#faf9f6',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#211d1a' : '#fcfaf6',
     webPreferences: {
       preload: path.join(__dirname, 'onboarding-preload.js'),
       contextIsolation: true,
@@ -1026,7 +1032,7 @@ function updateTrayMenu() {
     },
     { label: 'Read clipboard text aloud', click: speakFromClipboard },
     { type: 'separator' },
-    { label: 'Preferences — Voice, Shortcuts…', click: () => openSettings('tray'), accelerator: 'Command+,' },
+    { label: 'Preferences…', click: () => openSettings('tray'), accelerator: 'Command+,' },
     { label: 'Account setup…', click: () => openOnboarding('tray') },
     { label: `Voice:  ${state.voiceName}`, submenu: voiceItems },
     { label: 'Stability', submenu: stabilityItems },
@@ -1059,7 +1065,7 @@ function updateTrayMenu() {
     },
     {
       label: state.serviceToken ? `Signed in as ${state.serviceEmail || 'Tristr Flow user'}` : 'Sign in to Tristr Flow',
-      click: () => state.serviceToken ? openSettings('tray') : openOnboarding('tray'),
+      click: () => state.serviceToken ? openSettings('tray', 'account') : openOnboarding('tray'),
     },
     { type: 'separator' },
     { label: 'Check for Updates…', click: () => checkUpdates({ manual: true }) },
@@ -1215,7 +1221,8 @@ ipcMain.handle('account:get', async () => {
       return {
         signedIn: true, mode: 'service', email: me.email || state.serviceEmail,
         creditsMicros: me.creditsMicros, charactersLeft: me.charactersLeft,
-        minutesLeft: me.minutesLeft, plan: me.plan,
+        minutesLeft: me.minutesLeft, plan: me.plan, creditsRenewAt: me.creditsRenewAt,
+        charactersPerPeriod: me.plans?.find(plan => plan.id === me.plan)?.characters,
       };
     }
   } catch (error) {
@@ -1487,7 +1494,7 @@ ipcMain.on('overlay:ended', () => {
   }
 });
 ipcMain.on('overlay:close', () => stopEverything('overlay'));
-ipcMain.on('overlay:openSettings', () => openSettings('overlay'));
+ipcMain.on('overlay:openSettings', (_event, panel) => openSettings('overlay', panel === 'voices' ? 'voices' : undefined));
 
 // ---- lifecycle -----------------------------------------------------------
 
@@ -1564,7 +1571,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   // Keep the settings window chrome in sync when the appearance changes.
   nativeTheme.on('updated', () => {
     if (settingsWin && !settingsWin.isDestroyed()) {
-      settingsWin.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#211d1a' : '#faf9f6');
+      settingsWin.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#211d1a' : '#fcfaf6');
     }
   });
 

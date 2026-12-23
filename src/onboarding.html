@@ -4,93 +4,113 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; media-src data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+      content="default-src 'none'; img-src 'self'; font-src 'self'; media-src data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
     />
+    <link rel="stylesheet" href="ui/theme.css" />
     <link rel="stylesheet" href="onboarding.css" />
     <title>Welcome to Tristr Flow</title>
   </head>
   <body>
-    <div id="wizard">
-      <div id="dots">
-        <span class="dot active" data-step="1"></span>
-        <span class="dot" data-step="2"></span>
-      </div>
+    <img class="portrait" src="ui/listener.webp" alt="" draggable="false" />
+    <main>
+      <div id="wizard">
+        <header class="masthead">
+          <div class="brand">
+            <img src="ui/logo.png" width="40" height="40" alt="" draggable="false" />
+            Tristr Flow
+          </div>
+          <ol class="steps" aria-label="Setup progress">
+            <li class="step-label" data-step="1" aria-current="step"><span>1</span> Account</li>
+            <li class="step-label" data-step="2"><span>2</span> Setup</li>
+          </ol>
+        </header>
 
-      <section class="step" id="step1">
-        <h1 id="accountTitle">Sign in to Tristr Flow</h1>
-        <p class="lede">
-          Use your Tristr Flow account to read with your available credits.
-        </p>
+        <section id="step1">
+          <h1><span id="accountTitle">Your text,</span> <em id="accountAccent">out loud.</em></h1>
+          <p class="lede" id="accountIntro">Sign in to listen to selected text on your Mac.</p>
 
-        <div class="card">
           <div class="account-modes" role="group" aria-label="Account options">
             <button id="btnLogin" type="button" aria-pressed="true">Sign in</button>
             <button id="btnSignup" type="button" aria-pressed="false">Create account</button>
           </div>
           <form id="accountForm">
-            <div class="fields">
-              <input id="email" type="email" aria-label="Email" placeholder="Email address" autocomplete="username" required autofocus />
-              <input id="pass" type="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required />
-            </div>
-            <button id="btnAuthSubmit" type="submit" class="primary wide">Sign in</button>
+            <label for="email">Email</label>
+            <input id="email" type="email" placeholder="you@example.com" autocomplete="username" required autofocus />
+            <label for="pass">Password</label>
+            <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required />
+            <button id="btnAuthSubmit" type="submit" class="primary">Sign in</button>
           </form>
           <p id="acctMsg" class="msg" role="status" aria-live="polite"></p>
-        </div>
-      </section>
-
-      <section class="step" id="step2" hidden>
-        <h1 id="setupTitle" tabindex="-1">Set up Tristr Flow</h1>
-        <div class="signed-account">
-          <span>Signed in as <span id="who"></span></span>
-          <button type="button" id="btnSignOut" class="ghost">Sign out</button>
-        </div>
-        <p id="logoutMessage" role="status" class="msg err" hidden></p>
-
-        <section id="accessCard" class="card" data-status="unknown" aria-labelledby="accessTitle">
-          <h2 id="accessTitle">Read selected text</h2>
-          <p id="accessStatus" role="status">Checking Accessibility permission…</p>
-          <button type="button" id="btnAccessSettings" class="ghost" hidden>Open Accessibility Settings</button>
-          <button type="button" id="btnRetryAccess" class="ghost" hidden>Check again</button>
-          <details id="accessRecovery" hidden>
-            <summary>Already enabled in System Settings?</summary>
-            <p>Repair clears the saved Accessibility permission for Tristr Flow. Then you can allow the installed app again.</p>
-            <button type="button" id="btnRepairAccess" class="ghost">Repair permission…</button>
-          </details>
-          <p id="accessMessage" role="status"></p>
         </section>
 
-        <div class="card">
-          <h2><label for="voice">Voice and provider</label></h2>
-          <select id="voice" disabled><option>Loading voices…</option></select>
-          <div id="voiceNotice" hidden>
-            <span id="voiceStatus" role="status"></span>
-            <button type="button" class="ghost" id="retryVoices">Retry</button>
+        <section id="step2" hidden>
+          <h1 id="setupTitle" tabindex="-1">Set up your <em>reader.</em></h1>
+          <div class="signed-account">
+            <span>Signed in as <span id="who"></span></span>
+            <button type="button" id="btnSignOut">Sign out</button>
           </div>
-        </div>
+          <p id="logoutMessage" role="status" class="msg err" hidden></p>
 
-        <div class="card">
-          <h2>Shortcut</h2>
-          <div class="sc">
-            <kbd id="combo">⌃⇧Space</kbd>
-            <button id="btnRec" class="ghost">Change</button>
+          <section id="accessCard" class="card" data-status="unknown" aria-labelledby="accessTitle">
+            <h2 id="accessTitle">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path class="pointer" d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3M10 10l4 11 2.2-4.8L21 14Z"/>
+                <path class="check" d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM7.5 12l3 3 6-6"/>
+              </svg>
+              Read selected text
+            </h2>
+            <p id="accessStatus" role="status">Checking Accessibility permission…</p>
+            <div class="access-actions">
+              <button type="button" id="btnAccessSettings" class="ghost" hidden>Open Accessibility Settings</button>
+              <button type="button" id="btnRetryAccess" class="ghost" hidden>Check again</button>
+              <details id="accessRecovery" hidden>
+                <summary>Already enabled in System Settings?</summary>
+                <p>Repair clears the saved Accessibility permission for Tristr Flow. Then you can allow the installed app again.</p>
+                <button type="button" id="btnRepairAccess" class="ghost">Repair permission…</button>
+              </details>
+            </div>
+            <p id="accessMessage" role="status"></p>
+          </section>
+
+          <div class="card choices">
+            <div class="row">
+              <h2><label for="voice">Voice and provider</label></h2>
+              <p id="creditHint">Previews use reading credits</p>
+            </div>
+            <div class="row voice-controls">
+              <select id="voice" disabled><option>Loading voices…</option></select>
+              <button id="btnPreview" class="ghost" type="button" aria-describedby="creditHint" disabled>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path class="play" d="M3 2.5a1 1 0 0 1 1.52-.85l9 5.5a1 1 0 0 1 0 1.7l-9 5.5A1 1 0 0 1 3 13.5Z"/>
+                  <rect class="stop" x="2" y="2" width="12" height="12" rx="2"/>
+                </svg>
+                <span id="previewLabel">Preview</span>
+              </button>
+            </div>
+            <p id="previewStatus" role="status" class="msg"></p>
+            <div id="voiceNotice" class="row" hidden>
+              <span id="voiceStatus" role="status"></span>
+              <button type="button" class="ghost" id="retryVoices">Retry</button>
+            </div>
+            <div class="row shortcut">
+              <h2>Shortcut</h2>
+              <kbd id="combo">⌃ ⇧ Space</kbd>
+              <button id="btnRec" type="button" class="ghost">Change</button>
+            </div>
+            <p id="scHint" role="status">Select text and press this shortcut. Press Esc to stop.</p>
+            <label id="loginrow" class="row">
+              <span>Open Tristr Flow at login</span>
+              <input class="switch" type="checkbox" id="openAtLogin" checked />
+            </label>
           </div>
-          <p id="scHint" class="muted">
-            Select text and press this shortcut. Press Esc to stop.
-          </p>
-        </div>
 
-        <label id="loginrow">
-          <input type="checkbox" id="openAtLogin" checked />
-          <span>Open Tristr Flow automatically when I log in</span>
-        </label>
-
-        <p class="muted small">
-          Preview voices, check credits or upgrade in <strong>Preferences</strong>.
-        </p>
-
-        <button id="btnDone" class="primary wide">Start using Tristr Flow</button>
-      </section>
-    </div>
+          <button type="button" id="btnDone" class="primary">Start using Tristr Flow</button>
+          <p class="tip">Check credits and change your settings anytime in Preferences.</p>
+        </section>
+      </div>
+    </main>
+    <script src="ui/voice-label.js"></script>
     <script src="onboarding-renderer.js"></script>
     <script src="onboarding-accessibility.js"></script>
   </body>

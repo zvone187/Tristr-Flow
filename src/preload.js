@@ -18,7 +18,7 @@ contextBridge.exposeInMainWorld('speak', {
   paused: () => ipcRenderer.send('overlay:paused'),
   ended: () => ipcRenderer.send('overlay:ended'),
   close: () => ipcRenderer.send('overlay:close'),
-  openSettings: () => ipcRenderer.send('overlay:openSettings'),
+  openSettings: panel => ipcRenderer.send('overlay:openSettings', panel),
   setSpeed: (speed) => ipcRenderer.send('overlay:setSpeed', { speed }),
   // Custom window resize (native frameless band is off — see createOverlay).
   resizeStart: (edge) => ipcRenderer.send('overlay:resizeStart', { edge }),

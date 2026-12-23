@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 
 const step1 = $('step1');
 const step2 = $('step2');
-const dots = document.querySelectorAll('.dot');
+const stepLabels = document.querySelectorAll('.step-label');
 
 const emailEl = $('email');
 const passEl = $('pass');
@@ -17,6 +17,9 @@ const logoutMessage = $('logoutMessage');
 
 const voiceEl = $('voice');
 const retryVoicesEl = $('retryVoices');
+const btnPreview = $('btnPreview');
+const previewLabel = $('previewLabel');
+const previewStatus = $('previewStatus');
 const whoEl = $('who');
 const comboEl = $('combo');
 const btnRec = $('btnRec');
@@ -27,6 +30,8 @@ const openAtLoginEl = $('openAtLogin');
 
 let recording = false;
 let useExistingLoginPreference = true;
+let previewSpeed = 1;
+let activePreview = null;
 
 // ---- shortcut encoding (mirrors settings-renderer) ----------------------
 function accelToSymbols(accel) {
@@ -73,7 +78,7 @@ function goStep2(email = '') {
   step2.hidden = false;
   $('setupTitle').focus();
   window.dispatchEvent(new Event('onboarding-setup-opened'));
-  dots.forEach((d) => d.classList.toggle('active', d.dataset.step === '2'));
+  stepLabels.forEach(label => label.setAttribute('aria-current', label.dataset.step === '2' ? 'step' : 'false'));
   window.onb.track('onboarding_step_viewed', { surface: 'onboarding', step: 2 });
   loadStep2Data();
 }
@@ -83,12 +88,16 @@ let accountAction = 'login';
 function selectAccountAction(action) {
   accountAction = action;
   const login = action === 'login';
-  $('accountTitle').textContent = login ? 'Sign in to Tristr Flow' : 'Create your Tristr Flow account';
+  $('accountTitle').textContent = login ? 'Your text,' : 'Create your';
+  $('accountAccent').textContent = login ? 'out loud.' : 'account.';
+  $('accountIntro').textContent = login
+    ? 'Sign in to listen to selected text on your Mac.'
+    : 'Start with free reading credits. No card required.';
   btnLogin.setAttribute('aria-pressed', String(login));
   btnSignup.setAttribute('aria-pressed', String(!login));
   passEl.autocomplete = login ? 'current-password' : 'new-password';
   passEl.minLength = login ? 0 : 8;
-  passEl.placeholder = login ? 'Password' : 'Password (8 or more characters)';
+  passEl.placeholder = login ? 'Password' : 'At least 8 characters';
   btnAuthSubmit.textContent = login ? 'Sign in' : 'Create account';
   acctMsg('');
 }
@@ -126,6 +135,7 @@ $('accountForm').addEventListener('submit', async (event) => {
 btnSignOut.addEventListener('click', async () => {
   if (btnSignOut.disabled) return;
   btnSignOut.disabled = true;
+  stopPreview();
   logoutMessage.hidden = true;
   try {
     await window.onb.logout();
@@ -140,6 +150,7 @@ btnSignOut.addEventListener('click', async () => {
 // Show the saved shortcut and voice immediately, even if the catalogue is slow.
 async function loadStep2Data() {
   const cfg = await window.onb.get().catch(() => ({}));
+  if (Number.isFinite(cfg.speed) && cfg.speed > 0) previewSpeed = cfg.speed;
   if (useExistingLoginPreference && typeof cfg.openAtLogin === 'boolean') {
     openAtLoginEl.checked = cfg.openAtLogin;
     openAtLoginEl.disabled = false;
@@ -156,7 +167,10 @@ function addVoice(id, name, selected) {
   const option = document.createElement('option');
   option.value = id;
   option.dataset.name = name;
-  option.textContent = `${id.startsWith('fish:') ? 'Fish Audio' : 'ElevenLabs'} · ${name}`;
+  const provider = id.startsWith('fish:') ? 'Fish Audio' : 'ElevenLabs';
+  const label = window.voiceLabel(name);
+  option.textContent = provider + ' · ' + label.compact;
+  option.title = label.full;
   option.selected = selected;
   voiceEl.appendChild(option);
 }
@@ -177,10 +191,53 @@ async function loadVoices() {
   }
   for (const voice of voices) addVoice(voice.voice_id, voice.name, voice.voice_id === current?.value);
   voiceEl.disabled = false;
+  btnPreview.disabled = false;
 }
+
+// A preview only plays while its request still belongs to this selection.
+// Stopping an in-flight request suppresses playback even if it resolves later.
+function stopPreview(error = '') {
+  const previous = activePreview;
+  activePreview = null;
+  previous?.audio?.pause();
+  btnPreview.dataset.state = 'idle';
+  previewLabel.textContent = 'Preview';
+  previewStatus.textContent = error;
+}
+
+btnPreview.addEventListener('click', async () => {
+  if (activePreview) return stopPreview();
+  const selected = voiceEl.selectedOptions[0];
+  if (step2.hidden || btnSignOut.disabled || voiceEl.disabled || !selected?.value) return;
+  const request = {};
+  activePreview = request;
+  btnPreview.dataset.state = 'loading';
+  previewLabel.textContent = 'Stop';
+  previewStatus.textContent = '';
+  function finish(error) {
+    if (activePreview === request) stopPreview(error);
+  }
+  const failed = 'Could not play this preview. Try another voice.';
+  try {
+    const result = await window.onb.preview(selected.value, previewSpeed);
+    if (activePreview !== request) return;
+    if (!result?.audioBase64 || result.error) return finish(result?.error || failed);
+    const audio = new Audio('data:audio/mpeg;base64,' + result.audioBase64);
+    request.audio = audio;
+    audio.playbackRate = previewSpeed;
+    audio.addEventListener('ended', () => finish(), { once: true });
+    audio.addEventListener('error', () => finish(failed), { once: true });
+    await audio.play();
+    if (activePreview === request) btnPreview.dataset.state = 'playing';
+  } catch {
+    finish(failed);
+  }
+});
+window.addEventListener('pagehide', () => stopPreview());
 
 retryVoicesEl.addEventListener('click', loadVoices);
 voiceEl.addEventListener('change', () => {
+  stopPreview();
   const opt = voiceEl.options[voiceEl.selectedIndex];
   if (opt) window.onb.setVoice(opt.value, opt.dataset.name || '');
 });
@@ -224,6 +281,7 @@ if (openAtLoginEl) {
 }
 
 btnDone.addEventListener('click', async () => {
+  stopPreview();
   // Returning users already have an OS preference. Only a checkbox change
   // should modify it when they revisit setup to repair a permission.
   if (!useExistingLoginPreference) await window.onb.setOpenAtLogin(openAtLoginEl.checked);

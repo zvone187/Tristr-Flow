@@ -10,6 +10,7 @@ const { previewError } = require('../src/service');
 const src = path.join(__dirname, '../src');
 const html = fs.readFileSync(path.join(src, 'settings.html'), 'utf8');
 const script = fs.readFileSync(path.join(src, 'settings-renderer.js'), 'utf8');
+const labels = fs.readFileSync(path.join(__dirname, '../src/ui/voice-label.js'), 'utf8');
 const tick = () => new Promise(setImmediate);
 
 function openPreferences(account, { api = {}, Audio } = {}) {
@@ -18,11 +19,17 @@ function openPreferences(account, { api = {}, Audio } = {}) {
   function element() {
     const el = new EventTarget();
     return Object.assign(el, {
-      textContent: '', value: '', dataset: {}, classList: { toggle() {}, remove() {} },
+      textContent: '', value: '', dataset: {}, style: {}, classList: { toggle() {}, remove() {} },
       querySelectorAll: () => [], children: [], appendChild(child) { el.children.push(child); },
     });
   }
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) elements.set(id, element());
+  const providerButtons = ['', 'fish', 'elevenlabs'].map(value => {
+    const button = element();
+    button.dataset.val = value;
+    return button;
+  });
+  elements.get('providers').querySelectorAll = () => providerButtons;
   Object.defineProperty(elements.get('list'), 'innerHTML', {
     set() { this.children = []; },
   });
@@ -35,7 +42,9 @@ function openPreferences(account, { api = {}, Audio } = {}) {
   const window = new EventTarget();
   let signalChange;
   let logouts = 0;
+  window.location = { hash: '' };
   window.prefs = {
+    onPanel() { return () => {}; },
     get: async () => ({ speed: 1 }),
     listVoices: () => new Promise(() => {}),
     account,
@@ -43,7 +52,7 @@ function openPreferences(account, { api = {}, Audio } = {}) {
     logout: async () => { logouts++; return { ok: true }; },
     ...api,
   };
-  vm.runInNewContext(script, { window, document, Audio });
+  vm.runInNewContext(labels + '\n' + script, { window, document, Audio });
   return { get: id => elements.get(id), balanceChanged: () => signalChange(), window, preview: () => document.querySelectorAll('.preview')[0], logouts: () => logouts };
 }
 
@@ -110,20 +119,20 @@ test('preferences let readers retry Fish Audio, filter by provider and select ei
   });
   await tick();
   const list = prefs.get('list');
-  const filter = prefs.get('provider');
+  const [, fishFilter, elevenFilter] = prefs.get('providers').querySelectorAll('button');
   assert.equal(prefs.get('voiceNotice').hidden, false);
   assert.match(prefs.get('voiceStatus').textContent, /Fish Audio/);
   assert.equal(list.children[0].dataset.id, 'el');
-  filter.value = 'fish';
-  filter.dispatchEvent(new Event('change'));
+  fishFilter.dispatchEvent(new Event('click'));
+  assert.equal(fishFilter.ariaPressed, 'true');
   prefs.get('retryVoices').dispatchEvent(new Event('click'));
   await tick();
   assert.equal(prefs.get('voiceNotice').hidden, true);
   assert.deepEqual(list.children.map(row => row.dataset.id), ['fish:sample']);
   list.children[0].dispatchEvent(new Event('click'));
   assert.equal(prefs.get('stabilityrow').hidden, true);
-  filter.value = 'elevenlabs';
-  filter.dispatchEvent(new Event('change'));
+  elevenFilter.dispatchEvent(new Event('click'));
+  assert.equal(elevenFilter.ariaPressed, 'true');
   assert.deepEqual(list.children.map(row => row.dataset.id), ['el']);
   list.children[0].dispatchEvent(new Event('click'));
   assert.equal(prefs.get('stabilityrow').hidden, false);
@@ -179,4 +188,51 @@ test('desktop windows and their preloads expose no provider-key entry point', ()
     const source = fs.readFileSync(path.join(src, file), 'utf8');
     assert.doesNotMatch(source, /setOwnKey|setFishKey|ownkey|fishkey|API key|btnContinueKey/i, file);
   }
+});
+
+test('the balance meter shows usable credits and leaves larger existing balances intact', async () => {
+  const account = {
+    plan: 'basic', charactersPerPeriod: 70275, charactersLeft: 39354,
+    minutesLeft: 42, creditsRenewAt: '2027-01-21T18:00:00Z',
+  };
+  const prefs = openPreferences(async () => account);
+  await tick();
+  const meter = prefs.get('credit-meter');
+  assert.equal(meter.hidden, false);
+  assert.equal(meter.max, 70275);
+  assert.equal(meter.value, 39354);
+  assert.equal(prefs.get('sidetime').textContent, 'About 42 min left');
+  assert.match(prefs.get('renewal').textContent, /^Paid through /);
+  account.charactersLeft = 80000;
+  prefs.balanceChanged();
+  await tick();
+  assert.equal(meter.hidden, true);
+  assert.equal(prefs.get('characters').textContent, (80000).toLocaleString() + ' characters left');
+});
+
+test('filtering discards a pending preview and keeps the selected voice unambiguous', async () => {
+  const { CURATED } = require('../src/voices');
+  let done;
+  let played = false;
+  const prefs = openPreferences(async () => ({ signedIn: true }), {
+    Audio: class extends EventTarget { play() { played = true; } },
+    api: {
+      get: async () => ({ voiceId: CURATED[0].voice_id, voiceName: CURATED[0].name, speed: 1 }),
+      listVoices: async () => CURATED,
+      preview: () => new Promise(resolve => { done = resolve; }),
+      setVoice() {},
+    },
+  });
+  await tick();
+  assert.equal(prefs.get('active-name').textContent, 'Hope · Clear');
+  prefs.get('list').children[1].dispatchEvent(new Event('click'));
+  assert.equal(prefs.get('active-name').textContent, 'Hope · Conversational');
+  const button = prefs.preview();
+  button.dispatchEvent(new Event('click'));
+  assert.equal(button.dataset.state, 'loading');
+  prefs.get('providers').querySelectorAll('button')[1].dispatchEvent(new Event('click'));
+  done({ audioBase64: 'late' });
+  await tick();
+  assert.equal(button.dataset.state, 'idle');
+  assert.equal(played, false);
 });

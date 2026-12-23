@@ -8,9 +8,10 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../src/onboarding-renderer.js'), 'utf8');
 const html = fs.readFileSync(path.join(__dirname, '../src/onboarding.html'), 'utf8');
+const labels = fs.readFileSync(path.join(__dirname, '../src/ui/voice-label.js'), 'utf8');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(overrides = {}) {
+function setup(overrides = {}, Audio) {
   const elements = new Map();
   function element() {
     const handlers = {};
@@ -51,14 +52,14 @@ function setup(overrides = {}) {
     ...overrides,
   };
   const window = Object.assign(new EventTarget(), { onb });
-  vm.runInNewContext(script, { document, window, Event });
+  vm.runInNewContext(labels + '\n' + script, { document, window, Event, Audio });
   get('email').value = ' user@example.test ';
   get('pass').value = 'mock-password';
   async function submit() {
     await get('accountForm').emit('submit');
     await tick();
   }
-  return { get, submit };
+  return { get, submit, window };
 }
 
 test('the default account form signs in and shows setup while voice loading is pending', async () => {
@@ -161,6 +162,94 @@ test('a migrated API-key profile must sign in before setup or permission control
   assert.equal(get('step2').hidden, true);
   assert.doesNotMatch(html, /ownKey|btnContinueKey|ElevenLabs key/);
   assert.ok(html.indexOf('id="accessCard"') > html.indexOf('id="step2"'));
+});
+
+function previewSetup(preview) {
+  const players = [];
+  class TestAudio extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = url;
+      players.push(this);
+    }
+    async play() { this.playing = true; }
+    pause() { this.playing = false; }
+  }
+  const panel = setup({
+    login: async () => ({ ok: true, email: 'user@example.test' }),
+    logout: async () => ({ ok: true }),
+    get: async () => ({ speed: 1.5 }),
+    curatedVoices: async () => [
+      { voice_id: 'el', provider: 'elevenlabs', name: 'Taylor' },
+      { voice_id: 'fish:first', provider: 'fish', name: 'Taylor' },
+    ],
+    setVoice() {},
+    setOpenAtLogin: async () => {},
+    finish() {},
+    preview,
+  }, TestAudio);
+  return { ...panel, players, click: () => panel.get('btnPreview').emit('click') };
+}
+
+test('previews require sign-in and an explicit click, then use the selected voice and saved speed', async () => {
+  const calls = [];
+  const { get, submit, players, click } = previewSetup(async (...args) => {
+    calls.push(args);
+    return { audioBase64: 'ZGF0YQ==' };
+  });
+  assert.equal(get('btnPreview').disabled, true);
+  await click();
+  await submit();
+  assert.equal(get('btnPreview').disabled, false);
+  assert.deepEqual(calls, []);
+  await click();
+  assert.deepEqual(calls, [['el', 1.5]]);
+  assert.equal(players[0].playbackRate, 1.5);
+  assert.equal(players[0].playing, true);
+  assert.equal(get('previewLabel').textContent, 'Stop');
+  get('voice').selectedIndex = 1;
+  await get('voice').emit('change');
+  assert.equal(players[0].playing, false);
+  assert.equal(calls.length, 1);
+  await click();
+  assert.deepEqual(calls[1], ['fish:first', 1.5]);
+  players[0].dispatchEvent(new Event('ended'));
+  assert.equal(players[1].playing, true);
+  players[1].dispatchEvent(new Event('ended'));
+  assert.equal(get('previewLabel').textContent, 'Preview');
+});
+
+test('stopped, switched and closed previews ignore late results and never play after sign-out', async () => {
+  let resolve;
+  const { get, submit, players, window, click } = previewSetup(() => new Promise(done => { resolve = done; }));
+  await submit();
+  for (const stop of [
+    click, () => get('voice').emit('change'), () => get('btnDone').emit('click'),
+    () => get('btnSignOut').emit('click'), () => window.dispatchEvent(new Event('pagehide')),
+  ]) {
+    const pending = click();
+    assert.equal(get('btnPreview').dataset.state, 'loading');
+    await stop();
+    resolve({ audioBase64: 'ZGF0YQ==' });
+    await pending;
+    assert.equal(get('previewLabel').textContent, 'Preview');
+  }
+  assert.deepEqual(players, []);
+});
+
+test('onboarding shows provider errors, recovers on retry, and stops playing on completion', async () => {
+  let calls = 0;
+  const { submit, get, players, click } = previewSetup(async () => ++calls === 1
+    ? { error: 'Not enough credits for a preview.' }
+    : { audioBase64: 'ZGF0YQ==' });
+  await submit();
+  await click();
+  assert.match(get('previewStatus').textContent, /Not enough credits/);
+  await click();
+  assert.equal(get('previewStatus').textContent, '');
+  assert.equal(players[0].playing, true);
+  await get('btnDone').emit('click');
+  assert.equal(players[0].playing, false);
 });
 
 test('a signed-in user can log out before completing setup', async () => {

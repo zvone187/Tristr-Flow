@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld('prefs', {
   setTheme: (theme) => ipcRenderer.send('settings:setTheme', { theme, source: 'preferences' }),
   close: () => ipcRenderer.send('settings:close'),
   account: () => ipcRenderer.invoke('account:get'),
+  onPanel: (callback) => {
+    const handler = (_event, panel) => callback(panel);
+    ipcRenderer.on('settings:panel', handler);
+    return () => ipcRenderer.removeListener('settings:panel', handler);
+  },
   onAccountChanged: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('account:changed', handler);

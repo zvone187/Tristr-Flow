@@ -2,115 +2,191 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; media-src data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
-    />
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; font-src 'self'; media-src data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+    <link rel="stylesheet" href="ui/theme.css" />
     <link rel="stylesheet" href="settings.css" />
     <title>Tristr Flow Preferences</title>
   </head>
   <body>
-    <header id="head">
-      <div>
-        <h1>Tristr Flow</h1>
-        <p id="sub">Reads and previews use your account credits.</p>
-      </div>
-    </header>
+    <aside>
+      <div class="brand"><img src="ui/logo.png" alt="" width="44" height="44" draggable="false" />Tristr Flow</div>
+      <nav aria-label="Preferences">
+        <button data-panel="voices" aria-current="page" aria-controls="voices">
+          <svg viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4"/></svg>
+          Voices
+        </button>
+        <button data-panel="reading" aria-controls="reading">
+          <svg viewBox="0 0 24 24"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14"/></svg>
+          Reading
+        </button>
+        <button data-panel="shortcuts" aria-controls="shortcuts">
+          <svg viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/></svg>
+          Shortcuts
+        </button>
+        <button data-panel="account" aria-controls="account">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3.3"/><path d="M5 19c1-5.8 13-5.8 14 0"/></svg>
+          Account
+        </button>
+      </nav>
+      <button id="balance" aria-controls="account" title="View account and reading credits">
+        <span id="sideplan">Reading balance</span>
+        <span id="sidetime">Checking credits…</span>
+        <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <div class="lake"></div>
+    </aside>
 
-    <div id="searchwrap">
-      <select id="provider" aria-label="Voice provider">
-        <option value="">All providers</option>
-        <option value="elevenlabs">ElevenLabs</option>
-        <option value="fish">Fish Audio</option>
-      </select>
-      <input id="search" type="text" aria-label="Search voices" placeholder="Search voices…" autocomplete="off" />
-    </div>
-    <div id="voiceNotice" hidden>
-      <span id="voiceStatus" role="status"></span>
-      <button id="retryVoices" type="button" class="acct-ghost">Retry</button>
-    </div>
-    <div id="list" aria-label="Voices">Loading voices…</div>
-    <p id="previewStatus" role="status" hidden></p>
-
-    <footer id="foot">
-      <section id="accountrow" aria-labelledby="account-heading">
-        <div class="acct-head">
-          <h2 id="account-heading">Account</h2>
-          <span id="acctinfo" class="acct-info" role="status">Loading account…</span>
+    <main>
+      <section id="voices" aria-labelledby="voices-title">
+        <header>
+          <div class="heading-line">
+            <h1 id="voices-title">Voice library</h1>
+            <button type="button" id="current" title="Show selected voice" hidden>
+              <svg viewBox="0 0 24 24"><path d="M3 9v6m4-9v12m5-15v18m5-14v10m4-7v4"/></svg>
+              <span id="active-name"></span>
+            </button>
+          </div>
+          <p>Choose a voice for your next reading. Previews use credits.</p>
+        </header>
+        <div class="filters">
+          <label class="search-field">
+            <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+            <input id="search" type="search" aria-label="Search voices" placeholder="Search voices" autocomplete="off" />
+          </label>
+          <div id="providers" class="segmented" role="group" aria-label="Voice provider">
+            <button type="button" data-val="" aria-pressed="true">All</button>
+            <button type="button" data-val="elevenlabs" aria-pressed="false">ElevenLabs</button>
+            <button type="button" data-val="fish" aria-pressed="false">Fish Audio</button>
+          </div>
         </div>
-        <div class="acct-actions">
-          <button id="btnbilling" class="acct-ghost">Upgrade or manage plan ↗</button>
-          <button id="btnlogout" class="acct-ghost">Sign out</button>
+        <div class="notice" id="voiceNotice" hidden>
+          <span id="voiceStatus" role="status"></span>
+          <button id="retryVoices" type="button" class="outline">Retry</button>
         </div>
-        <p id="acctmsg" role="status" class="acct-msg" hidden></p>
+        <div id="result-count" role="status">Loading voices…</div>
+        <div id="list" aria-label="Available voices" role="group"></div>
+        <p id="previewStatus" class="notice" role="alert" hidden></p>
       </section>
 
-      <div id="shortcuts">
-        <div class="sc-row">
-          <label>Shortcut</label>
-          <kbd class="combo" id="combo1">…</kbd>
-          <button class="rec" data-which="1">Change</button>
+      <section id="reading" aria-labelledby="reading-title" hidden>
+        <header>
+          <h1 id="reading-title">Reading</h1>
+          <p>Set the pace and appearance of your reader.</p>
+        </header>
+        <div class="sample" aria-label="Reading text size preview">
+          <p id="sampleText">Just before <mark>sunrise,</mark> the lake was perfectly still.</p>
         </div>
-        <div class="sc-row">
-          <label>Also</label>
-          <kbd class="combo" id="combo2">…</kbd>
-          <button class="rec" data-which="2">Change</button>
-          <button class="clr" data-which="2" title="Remove this shortcut">✕</button>
+        <div class="group">
+          <div class="setting">
+            <label for="fontsize">Text size</label>
+            <input id="fontsize" type="range" min="13" max="34" step="1" value="20" />
+            <output id="fontsizeval" for="fontsize">20 px</output>
+          </div>
+          <div class="setting">
+            <label for="speed">Speed</label>
+            <input id="speed" type="range" min="0.7" max="2.5" step="0.05" value="1.0" />
+            <output id="speedval" for="speed">1×</output>
+          </div>
+          <div id="stabilityrow" class="setting">
+            <span>Voice stability</span>
+            <div id="stability" class="segmented" role="group" aria-label="Voice stability" aria-describedby="stabilityhint">
+              <button type="button" data-val="0">Creative</button>
+              <button type="button" data-val="0.5">Natural</button>
+              <button type="button" data-val="1">Robust</button>
+            </div>
+            <p id="stabilityhint">Creative adds expression to ElevenLabs voices. Robust keeps them steady.</p>
+          </div>
         </div>
-        <p id="schint">Click Change, then press your key combo (needs a modifier, e.g. ⌃⇧Space).</p>
-      </div>
-
-      <div id="stabilityrow">
-        <label>Stability</label>
-        <div id="stability" class="segmented" role="group" aria-label="Voice stability">
-          <button type="button" data-val="0">Creative</button>
-          <button type="button" data-val="0.5">Natural</button>
-          <button type="button" data-val="1">Robust</button>
+        <div class="group">
+          <div class="setting">
+            <span>Appearance</span>
+            <div id="theme" class="segmented" role="group" aria-label="Appearance">
+              <button type="button" data-val="system">Auto</button>
+              <button type="button" data-val="light">Light</button>
+              <button type="button" data-val="dark">Dark</button>
+            </div>
+          </div>
+          <div class="setting">
+            <span>Reading window</span>
+            <div id="overlaymode" class="segmented" role="group" aria-label="Reading window" aria-describedby="modehint">
+              <button type="button" data-val="floating">Floating</button>
+              <button type="button" data-val="menubar">Menu bar</button>
+            </div>
+            <p id="modehint">Move the floating window anywhere. In menu bar mode, click the icon to hide the reader while audio keeps playing.</p>
+          </div>
         </div>
-      </div>
-      <p id="stabilityhint">Creative gives ElevenLabs voices more expression. Robust makes them steadier.</p>
+      </section>
 
-      <div id="textsizerow">
-        <label for="fontsize">Text size</label>
-        <input id="fontsize" type="range" min="13" max="34" step="1" value="20" />
-        <span id="fontsizeval">20 px</span>
-      </div>
-
-      <div id="themerow">
-        <label>Appearance</label>
-        <div id="theme" class="segmented" role="group" aria-label="Appearance">
-          <button type="button" data-val="system">Auto</button>
-          <button type="button" data-val="light">Light</button>
-          <button type="button" data-val="dark">Dark</button>
+      <section id="shortcuts" aria-labelledby="shortcuts-title" hidden>
+        <header>
+          <h1 id="shortcuts-title">Shortcuts</h1>
+          <p>Press either shortcut to read selected text from any app that supports copying.</p>
+        </header>
+        <div class="group">
+          <div class="setting">
+            <span>Primary shortcut</span>
+            <kbd class="combo" id="combo1">…</kbd>
+            <button class="rec outline" data-which="1" aria-label="Change primary shortcut">Change</button>
+          </div>
+          <div class="setting">
+            <span>Alternate shortcut</span>
+            <kbd class="combo" id="combo2">…</kbd>
+            <button class="rec outline" data-which="2" aria-label="Change alternate shortcut">Change</button>
+            <button class="clr" data-which="2" aria-label="Remove alternate shortcut" title="Remove alternate shortcut">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>
+            </button>
+          </div>
         </div>
-      </div>
-
-      <div id="moderow">
-        <label>Reading window</label>
-        <div id="overlaymode" class="segmented" role="group" aria-label="Reading window">
-          <button type="button" data-val="floating">Floating</button>
-          <button type="button" data-val="menubar">Menu bar</button>
+        <p id="schint" role="status">Click Change, then press a key combination or function key.</p>
+        <h2>In the reader</h2>
+        <div class="group">
+          <div class="setting"><span>Pause or resume</span><kbd>Space</kbd></div>
+          <div class="setting"><span>Slower / faster</span><kbd>←</kbd><kbd>→</kbd></div>
+          <div class="setting"><span>Stop and close</span><kbd>Esc</kbd></div>
         </div>
-      </div>
-      <p id="modehint">Floating = a movable pop-up · Menu bar = a dropdown the ▸ menu-bar icon shows/hides (audio keeps playing)</p>
+        <h2>On this Mac</h2>
+        <div class="group">
+          <label class="setting">
+            <span>Pause other media while reading</span>
+            <input type="checkbox" class="switch" id="pausemusic" />
+          </label>
+          <label class="setting">
+            <span>Open Tristr Flow at login</span>
+            <input type="checkbox" class="switch" id="openatlogin" />
+          </label>
+        </div>
+      </section>
 
-      <div id="speedrow">
-        <label for="speed">Speed</label>
-        <input id="speed" type="range" min="0.7" max="2.5" step="0.05" value="1.0" />
-        <span id="speedval">1.0×</span>
-      </div>
-
-      <label id="pausemusicrow">
-        <input type="checkbox" id="pausemusic" />
-        <span>Pause whatever's playing (music, video, podcasts) while reading</span>
-      </label>
-
-      <label id="loginrow">
-        <input type="checkbox" id="openatlogin" />
-        <span>Open Tristr Flow at login</span>
-      </label>
-    </footer>
-
+      <section id="account" aria-labelledby="account-title" hidden>
+        <header>
+          <h1 id="account-title">Your account</h1>
+          <p id="account-email"></p>
+        </header>
+        <div class="group account-card">
+          <div id="account-image"></div>
+          <div class="account-content">
+            <div class="heading-line">
+              <h2>Reading balance</h2>
+              <span class="plan" id="plan" hidden></span>
+            </div>
+            <p id="minutes"></p>
+            <p id="characters"></p>
+            <progress id="credit-meter" aria-label="Reading credits remaining" hidden></progress>
+            <p id="renewal"></p>
+            <p id="acctinfo" class="sr-only" role="status">Loading account…</p>
+            <p id="acctmsg" role="alert" hidden></p>
+            <button id="btnbilling" class="primary">
+              Upgrade or manage plan
+              <svg viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg>
+            </button>
+          </div>
+        </div>
+        <p class="hint">ElevenLabs and Fish Audio share this balance. Reading and voice previews both use credits.</p>
+        <button id="btnlogout" class="outline">Sign out</button>
+      </section>
+    </main>
+    <script src="ui/voice-label.js"></script>
     <script src="settings-renderer.js"></script>
   </body>
 </html>

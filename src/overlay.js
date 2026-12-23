@@ -21,7 +21,7 @@ const speedDownBtn = document.getElementById('speeddown');
 const speedUpBtn = document.getElementById('speedup');
 
 // Discrete speed steps for the overlay's ‹ 1× › control.
-const SPEED_STEPS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5];
+const SPEED_STEPS = [0.7, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5];
 function fmtSpeed(v) {
   return (Math.round(v * 100) / 100).toString().replace(/\.0+$/, '') + '×';
 }
@@ -71,7 +71,16 @@ let curWordFirst = -1;
 let curWordLast = -1;
 let pendingWS = '';
 
-function setStatus(s) { statusEl.textContent = s; }
+function setStatus(message) {
+  statusEl.textContent = message;
+  statusEl.title = message;
+}
+
+function displayVoice(name) {
+  const { compact, full } = window.voiceLabel(name);
+  voiceNameEl.textContent = compact;
+  voiceEl.title = full + '. Change voice for the next reading.';
+}
 
 function b64ToBytes(b64) {
   const bin = atob(b64);
@@ -91,6 +100,9 @@ function teardown() {
     audio.removeAttribute('src');
     audio = null;
   }
+  if (!voicePanel.hidden) closeVoicePanel();
+  clearTimeout(flashTimer);
+  flashTimer = null;
   mediaSource = null;
   sb = null;
   appendQueue.length = 0;
@@ -125,9 +137,8 @@ function resetForNew(voice) {
   if (tcurEl) tcurEl.textContent = '0:00';
   if (tdurEl) tdurEl.textContent = '0:00';
   wrapEl.scrollTop = 0;
-  if (voice) voiceNameEl.textContent = voice;
-  setStatus('Preparing voice…');
-  dotEl.classList.add('live');
+  displayVoice(voice);
+  setStatus('Preparing…');
   updatePlayBtn();
 
   audio = new Audio();
@@ -140,8 +151,8 @@ function resetForNew(voice) {
   mediaSource = new MediaSource();
   audio.src = URL.createObjectURL(mediaSource);
 
-  mediaSource.addEventListener('sourceopen', () => {
-    if (sb) return;
+  mediaSource.addEventListener('sourceopen', (event) => {
+    if (event.target !== mediaSource || sb) return;
     try {
       sb = mediaSource.addSourceBuffer('audio/mpeg');
     } catch (e) {
@@ -152,15 +163,18 @@ function resetForNew(voice) {
     pump();
   });
 
-  audio.addEventListener('playing', () => {
+  audio.addEventListener('canplay', updatePlayBtn);
+  audio.addEventListener('playing', (event) => {
+    if (event.target !== audio) return;
     if (audio.playbackRate !== playbackSpeed) audio.playbackRate = playbackSpeed;
-    dotEl.classList.add('live');
-    setStatus('Reading aloud…');
+    if (!card.classList.contains('error')) setStatus('Reading');
     if (window.speak) window.speak.started();
     startRaf();
     updatePlayBtn();
   });
-  audio.addEventListener('pause', () => {
+  audio.addEventListener('pause', (event) => {
+    if (event.target !== audio) return;
+    if (!audio.ended && !card.classList.contains('error')) setStatus('Paused');
     updatePlayBtn();
     if (window.speak) window.speak.paused();
   });
@@ -288,13 +302,15 @@ function fmtTime(s) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 function totalDur() {
-  if (charEnd.length) return charEnd[charEnd.length - 1];
-  if (audio && isFinite(audio.duration)) return audio.duration;
-  return bufferedEnd();
+  // A voice can finish its last word before the last audio frame.
+  if (endedStream && Number.isFinite(audio?.duration)) return audio.duration;
+  return Math.max(charEnd.at(-1) || 0, bufferedEnd(), audio?.currentTime || 0);
 }
 function updateTimes() {
-  if (tcurEl) tcurEl.textContent = fmtTime(audio ? audio.currentTime : 0);
-  if (tdurEl) tdurEl.textContent = fmtTime(totalDur());
+  const current = fmtTime(audio?.currentTime);
+  const duration = fmtTime(totalDur());
+  if (tcurEl.textContent !== current) tcurEl.textContent = current;
+  if (tdurEl.textContent !== duration) tdurEl.textContent = duration;
 }
 
 function frame() {
@@ -309,7 +325,7 @@ function frame() {
   const wi = idx >= 0 ? charToWord[idx] : -1;
   if (wi >= 0 && wi !== currentWord) setActive(wi);
 
-  const dur = charEnd.length ? charEnd[charEnd.length - 1] : (audio.duration || 0);
+  const dur = totalDur();
   if (dur && isFinite(dur)) fillEl.style.width = Math.min(100, (t / dur) * 100) + '%';
   updateTimes();
 
@@ -377,7 +393,7 @@ function scrollToWord(el) {
   // already in the comfortable middle band — leave the scroll where it is
   if (er.top >= wr.top + margin && er.bottom <= wr.bottom - margin) return;
   const delta = er.top - wr.top - wr.height / 2 + er.height / 2;
-  wrapEl.scrollTo({ top: wrapEl.scrollTop + delta, behavior: 'smooth' });
+  wrapEl.scrollTo({ top: wrapEl.scrollTop + delta });
 }
 
 wrapEl.addEventListener('wheel', pauseFollow, { passive: true });
@@ -417,42 +433,53 @@ let flashTimer = null;
 function flashStatus(msg) {
   setStatus(msg);
   if (flashTimer) clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { if (audio && !audio.paused) setStatus('Reading aloud…'); }, 1400);
+  flashTimer = setTimeout(() => {
+    if (!audio || statusEl.textContent !== msg) return;
+    setStatus(audio.ended ? 'Finished' : audio.paused ? 'Paused' : 'Reading');
+  }, 1600);
 }
 
 // ---- pause / play --------------------------------------------------------
 function togglePause() {
-  if (!audio) return;
+  if (!audio || playBtn.disabled) return;
   if (audio.paused) { audio.play().catch(() => {}); }
   else { audio.pause(); }
   updatePlayBtn();
 }
 
 function updatePlayBtn() {
-  if (!audio || audio.paused) { playBtn.textContent = '▶︎'; playBtn.title = 'Play (Space)'; dotEl.classList.remove('live'); }
-  else { playBtn.textContent = '❚❚'; playBtn.title = 'Pause (Space)'; dotEl.classList.add('live'); }
+  const playing = Boolean(audio && !audio.paused && !audio.ended);
+  const label = playing ? 'Pause' : audio?.ended ? 'Replay' : 'Play';
+  playBtn.disabled = !audio || (!playing && !audio.buffered.length);
+  playBtn.classList.toggle('playing', playing);
+  playBtn.title = label + ' (Space)';
+  playBtn.setAttribute('aria-label', label);
+  dotEl.classList.toggle('live', playing && !card.classList.contains('error'));
 }
 
 // ---- speed ---------------------------------------------------------------
 function renderSpeed() {
-  if (speedValEl) speedValEl.textContent = fmtSpeed(playbackSpeed);
+  speedValEl.textContent = fmtSpeed(playbackSpeed);
+  speedDownBtn.disabled = playbackSpeed <= SPEED_STEPS[0];
+  speedUpBtn.disabled = playbackSpeed >= SPEED_STEPS.at(-1);
 }
 function applySpeed(v) {
-  playbackSpeed = Math.min(2.5, Math.max(0.75, v));
+  playbackSpeed = v;
   if (audio) { audio.defaultPlaybackRate = playbackSpeed; audio.playbackRate = playbackSpeed; }
   renderSpeed();
   if (window.speak && window.speak.setSpeed) window.speak.setSpeed(playbackSpeed); // persist + sync Preferences
 }
 function stepSpeed(dir) {
-  let idx = 0, best = Infinity;
-  SPEED_STEPS.forEach((s, i) => { const d = Math.abs(s - playbackSpeed); if (d < best) { best = d; idx = i; } });
-  idx = Math.min(SPEED_STEPS.length - 1, Math.max(0, idx + dir));
-  applySpeed(SPEED_STEPS[idx]);
+  const next = dir < 0
+    ? SPEED_STEPS.findLast(step => step < playbackSpeed)
+    : SPEED_STEPS.find(step => step > playbackSpeed);
+  if (next != null) applySpeed(next);
 }
 
-function onPlaybackEnded() {
+function onPlaybackEnded(event) {
+  if (event.target !== audio) return;
   fillEl.style.width = '100%';
-  setStatus('Finished — click any word to replay');
+  if (!card.classList.contains('error')) setStatus('Finished');
   dotEl.classList.remove('live');
   updatePlayBtn();
   if (window.speak) window.speak.ended();
@@ -462,9 +489,9 @@ function showError(message) {
   if (raf) cancelAnimationFrame(raf);
   raf = null;
   card.classList.add('error');
-  textEl.textContent = '⚠️  ' + message;
+  textEl.textContent = message;
   setStatus('Error');
-  dotEl.classList.remove('live');
+  updatePlayBtn();
 }
 
 // ---- voice picker --------------------------------------------------------
@@ -472,17 +499,30 @@ const voicePreviewStatus = document.getElementById('voicepreviewstatus');
 let voicesCache = null;
 let vPreviewAudio = null;
 let vPreviewBtn = null;
+let voiceRequest = 0;
+let previewRequest = 0;
 let mainWasPlayingForPreview = false;
 
+function setPreviewState(button, state) {
+  button.dataset.state = state;
+  const action = state === 'playing' ? 'Stop preview' : state === 'loading' ? 'Cancel preview' : 'Preview';
+  button.title = action + ' · ' + button.dataset.voice;
+  button.setAttribute('aria-label', button.title);
+}
+
 function stopVoicePreview() {
+  previewRequest++;
   voicePreviewStatus.hidden = true;
   if (vPreviewAudio) { try { vPreviewAudio.pause(); } catch {} vPreviewAudio = null; }
-  if (vPreviewBtn) { vPreviewBtn.textContent = '▶'; vPreviewBtn = null; }
+  if (vPreviewBtn) { setPreviewState(vPreviewBtn, 'idle'); vPreviewBtn = null; }
 }
 function closeVoicePanel() {
   const wasOpen = !voicePanel.hidden;
   stopVoicePreview();
+  voiceRequest++;
+  if (voicePanel.contains(document.activeElement)) voiceEl.focus();
   voicePanel.hidden = true;
+  voiceEl.setAttribute('aria-expanded', 'false');
   if (wasOpen && window.speak && window.speak.track) {
     window.speak.track('overlay_interaction', {
       surface: 'overlay',
@@ -492,56 +532,54 @@ function closeVoicePanel() {
   if (mainWasPlayingForPreview && audio && audio.paused) { audio.play().catch(() => {}); updatePlayBtn(); }
   mainWasPlayingForPreview = false;
 }
-async function openVoicePanel() {
+async function openVoicePanel(keyboard) {
+  const request = ++voiceRequest;
   voicePanel.hidden = false;
+  voiceEl.setAttribute('aria-expanded', 'true');
   if (window.speak && window.speak.track) {
     window.speak.track('overlay_interaction', {
       surface: 'overlay',
       interaction: 'voice_picker_opened',
     });
   }
-  if (!voicesCache) {
-    voiceListEl.textContent = 'Loading voices…';
-    try {
-      const [voices, curId] = await Promise.all([window.speak.listVoices(), window.speak.currentVoiceId()]);
-      if (voices.some(voice => voice.provider === 'fish')) voicesCache = voices;
-      renderVoices(voices, curId);
-    } catch { voiceListEl.textContent = 'Could not load voices.'; }
+  if (!voicesCache) voiceListEl.textContent = 'Loading voices…';
+  try {
+    const [voices, curId] = await Promise.all([voicesCache || window.speak.listVoices(), window.speak.currentVoiceId()]);
+    if (request !== voiceRequest) return;
+    if (voices.some(voice => voice.provider === 'fish')) voicesCache = voices;
+    renderVoices(voices, curId);
+    const selected = voiceListEl.querySelector('.sel .vmeta') || voiceListEl.querySelector('.vmeta');
+    selected?.scrollIntoView({ block: 'center' });
+    if (keyboard && document.activeElement === voiceEl) (selected || voiceMoreBtn).focus();
+  } catch {
+    if (request === voiceRequest) voiceListEl.textContent = 'Could not load voices.';
   }
 }
+
 function renderVoices(voices, currentId) {
-  voiceListEl.innerHTML = '';
+  const template = document.getElementById('voiceoption');
+  voiceListEl.replaceChildren();
+  if (!voices.length) {
+    voiceListEl.textContent = 'No voices available. Check Preferences.';
+    return;
+  }
   for (const v of voices) {
-    const row = document.createElement('div');
-    row.className = 'vrow' + (v.voice_id === currentId ? ' sel' : '');
-    const meta = document.createElement('div');
-    meta.className = 'vmeta';
-    const name = document.createElement('div');
-    name.className = 'vname';
-    name.textContent = v.name;
-    // Badge the engine so ElevenLabs and Fish Audio voices are never confused.
-    const prov = document.createElement('span');
-    const isFish = v.provider === 'fish';
-    prov.className = 'vprov ' + (isFish ? 'fish' : 'el');
-    prov.textContent = isFish ? 'Fish' : '11L';
-    prov.title = isFish ? 'Fish Audio' : 'ElevenLabs';
-    name.appendChild(prov);
-    if (v.tag === 'custom') {
-      const mine = document.createElement('span');
-      mine.className = 'vprov mine';
-      mine.textContent = 'Yours';
-      mine.title = 'Your own voice on Fish Audio';
-      name.appendChild(mine);
-    }
-    meta.appendChild(name);
-    if (v.description) {
-      const d = document.createElement('div'); d.className = 'vdesc'; d.textContent = v.description; meta.appendChild(d);
-    }
-    const play = document.createElement('button');
-    play.className = 'vplay'; play.textContent = '▶'; play.title = 'Preview';
+    const row = template.content.firstElementChild.cloneNode(true);
+    const selected = v.voice_id === currentId;
+    row.classList.toggle('sel', selected);
+    const meta = row.querySelector('.vmeta');
+    meta.setAttribute('aria-pressed', String(selected));
+    const { full: label, name, description } = window.voiceLabel(v.name);
+    meta.title = [label, v.description].filter(Boolean).join(' · ');
+    row.querySelector('.vtitle').textContent = name;
+    row.querySelector('.vdesc').textContent = description || v.description || '';
+    const provider = v.provider === 'fish' ? 'Fish Audio' : 'ElevenLabs';
+    row.querySelector('.vprov').textContent = v.tag === 'custom' ? provider + ' · Yours' : provider;
+    const play = row.querySelector('.vplay');
+    play.dataset.voice = label;
+    setPreviewState(play, 'idle');
     play.addEventListener('click', (e) => { e.stopPropagation(); previewVoice(v.voice_id, play); });
-    row.appendChild(meta); row.appendChild(play);
-    row.addEventListener('click', () => selectVoice(v.voice_id, v.name, row));
+    row.addEventListener('click', () => selectVoice(v.voice_id, v.name));
     voiceListEl.appendChild(row);
   }
 }
@@ -549,34 +587,36 @@ function showVoicePreviewError(message) {
   stopVoicePreview();
   voicePreviewStatus.textContent = message || 'Could not play this preview.';
   voicePreviewStatus.hidden = false;
-  voicePanel.scrollTop = 0;
+  voicePreviewStatus.scrollTop = 0;
 }
 async function previewVoice(voiceId, btn) {
-  const same = vPreviewBtn === btn && vPreviewAudio;
+  const same = vPreviewBtn === btn;
   stopVoicePreview();
-  if (same) return; // click the playing one again to stop
+  if (same) return; // A second click stops playback or discards a pending response.
+  const request = previewRequest;
   if (audio && !audio.paused) { mainWasPlayingForPreview = true; audio.pause(); updatePlayBtn(); }
-  btn.textContent = '…'; vPreviewBtn = btn;
+  setPreviewState(btn, 'loading');
+  vPreviewBtn = btn;
   try {
     const res = await window.speak.previewVoice(voiceId);
-    if (vPreviewBtn !== btn) return;
+    if (request !== previewRequest) return;
     if (res && res.audioBase64) {
       vPreviewAudio = new Audio('data:audio/mpeg;base64,' + res.audioBase64);
-      vPreviewAudio.addEventListener('ended', stopVoicePreview);
-      btn.textContent = '■';
+      vPreviewAudio.addEventListener('ended', () => {
+        if (request === previewRequest) stopVoicePreview();
+      });
+      setPreviewState(btn, 'playing');
       await vPreviewAudio.play();
     } else showVoicePreviewError(res?.error);
   } catch {
-    if (vPreviewBtn === btn) showVoicePreviewError();
+    if (request === previewRequest) showVoicePreviewError();
   }
 }
-function selectVoice(voiceId, name, row) {
+function selectVoice(voiceId, name) {
   window.speak.pickVoice(voiceId, name);
-  voiceNameEl.textContent = name;
-  voiceListEl.querySelectorAll('.vrow').forEach((r) => r.classList.remove('sel'));
-  if (row) row.classList.add('sel');
-  setStatus('Voice set — applies next time you read');
+  displayVoice(name);
   closeVoicePanel();
+  flashStatus('Voice set');
 }
 
 // ---- wiring --------------------------------------------------------------
@@ -596,8 +636,25 @@ settingsBtn.addEventListener('click', () => {
 });
 if (speedDownBtn) speedDownBtn.addEventListener('click', () => stepSpeed(-1));
 if (speedUpBtn) speedUpBtn.addEventListener('click', () => stepSpeed(1));
-voiceEl.addEventListener('click', (e) => { e.stopPropagation(); if (voicePanel.hidden) openVoicePanel(); else closeVoicePanel(); });
-voiceMoreBtn.addEventListener('click', () => { closeVoicePanel(); if (window.speak && window.speak.openSettings) window.speak.openSettings(); });
+voiceEl.addEventListener('click', (e) => { e.stopPropagation(); if (voicePanel.hidden) openVoicePanel(e.detail === 0); else closeVoicePanel(); });
+voiceMoreBtn.addEventListener('click', () => {
+  closeVoicePanel();
+  window.speak?.openSettings?.('voices');
+});
+voicePanel.addEventListener('keydown', (event) => {
+  const row = event.target.closest('.vrow');
+  if (!row) return;
+  const next = {
+    ArrowDown: row.nextElementSibling,
+    ArrowUp: row.previousElementSibling,
+    Home: voiceListEl.firstElementChild,
+    End: voiceListEl.lastElementChild,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next?.querySelector(event.target.matches('.vplay') ? '.vplay' : '.vmeta').focus();
+});
 document.addEventListener('click', (e) => {
   if (!voicePanel.hidden && !voicePanel.contains(e.target) && !voiceEl.contains(e.target)) closeVoicePanel();
 });
@@ -605,7 +662,11 @@ document.addEventListener('click', (e) => {
 const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !voicePanel.hidden) { closeVoicePanel(); return; } // close the picker first
-  if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); togglePause(); }
+  if (e.code === 'Space' || e.key === ' ') {
+    if (voicePanel.contains(e.target)) return;
+    e.preventDefault();
+    togglePause();
+  }
   else if (e.key === 'Escape') {
     if (window.speak && window.speak.track) {
       window.speak.track('overlay_interaction', { surface: 'overlay', interaction: 'close' });

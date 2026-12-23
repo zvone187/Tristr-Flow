@@ -1,214 +1,258 @@
 'use strict';
 
-const listEl = document.getElementById('list');
-const searchEl = document.getElementById('search');
-const providerEl = document.getElementById('provider');
-const retryVoicesEl = document.getElementById('retryVoices');
-const voiceNoticeEl = document.getElementById('voiceNotice');
-const voiceStatusEl = document.getElementById('voiceStatus');
-const speedEl = document.getElementById('speed');
-const speedValEl = document.getElementById('speedval');
-const acctInfoEl = document.getElementById('acctinfo');
-const acctMsgEl = document.getElementById('acctmsg');
-const btnLogout = document.getElementById('btnlogout');
-const previewStatusEl = document.getElementById('previewStatus');
-const stabilityEl = document.getElementById('stability');
-const themeEl = document.getElementById('theme');
-const overlayModeEl = document.getElementById('overlaymode');
-const pauseMusicEl = document.getElementById('pausemusic');
-const openAtLoginEl = document.getElementById('openatlogin');
-const fontSizeEl = document.getElementById('fontsize');
-const fontSizeValEl = document.getElementById('fontsizeval');
-const combo1El = document.getElementById('combo1');
-const combo2El = document.getElementById('combo2');
-const scHintEl = document.getElementById('schint');
-const DEFAULT_SC_HINT = scHintEl ? scHintEl.textContent : '';
+const $ = id => document.getElementById(id);
+const listEl = $('list');
+const searchEl = $('search');
+const providers = $('providers');
+const retryVoicesEl = $('retryVoices');
+const voiceNoticeEl = $('voiceNotice');
+const voiceStatusEl = $('voiceStatus');
+const speedEl = $('speed');
+const speedValEl = $('speedval');
+const acctInfoEl = $('acctinfo');
+const acctMsgEl = $('acctmsg');
+const btnLogout = $('btnlogout');
+const previewStatusEl = $('previewStatus');
+const stabilityEl = $('stability');
+const themeEl = $('theme');
+const overlayModeEl = $('overlaymode');
+const pauseMusicEl = $('pausemusic');
+const openAtLoginEl = $('openatlogin');
+const fontSizeEl = $('fontsize');
+const fontSizeValEl = $('fontsizeval');
+const combo1El = $('combo1');
+const combo2El = $('combo2');
+const scHintEl = $('schint');
+const DEFAULT_SC_HINT = scHintEl.textContent;
+const tabs = document.querySelectorAll('nav button');
 let recordingWhich = 0;
-
 let voices = [];
-let selectedId = null;
-let previewAudio = null;
-let previewGen = 0; // invalidates in-flight previews when a newer one starts / stops
+let provider = '';
+let selectedId;
+let preview;
+let focusedRow;
 
-function speedLabel(v) {
-  const n = Number(v);
-  const tag = Math.abs(n - 1) < 0.001 ? ' · normal' : n < 1 ? ' · slower' : ' · faster';
-  return n.toFixed(2) + '×' + tag;
+function openPanel(id) {
+  if (recordingWhich) cancelRecording();
+  if (id !== 'voices') stopPreview();
+  for (const tab of tabs) {
+    const active = tab.dataset.panel === id;
+    tab.ariaCurrent = active ? 'page' : null;
+    $(tab.dataset.panel).hidden = !active;
+  }
 }
+tabs.forEach(tab => tab.addEventListener('click', () => openPanel(tab.dataset.panel)));
+$('balance').addEventListener('click', () => openPanel('account'));
 
-function setActiveStability(val) {
-  stabilityEl.querySelectorAll('button').forEach((b) => {
-    b.classList.toggle('active', Math.abs(Number(b.dataset.val) - Number(val)) < 0.001);
+function buttons(group, value) {
+  group.querySelectorAll('button').forEach(button => {
+    button.ariaPressed = String(button.dataset.val === String(value));
   });
 }
 
-function setActiveTheme(val) {
-  themeEl.querySelectorAll('button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.val === val);
+function bindSegments(group, action) {
+  group.querySelectorAll('button').forEach(button => {
+    button.addEventListener('click', () => {
+      buttons(group, button.dataset.val);
+      action(button.dataset.val);
+    });
   });
 }
 
-function setActiveMode(val) {
-  if (!overlayModeEl) return;
-  overlayModeEl.querySelectorAll('button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.val === val);
-  });
+bindSegments(providers, value => {
+  provider = value;
+  render();
+});
+bindSegments(stabilityEl, value => window.prefs.setStability(Number(value)));
+bindSegments(themeEl, value => window.prefs.setTheme(value));
+bindSegments(overlayModeEl, value => window.prefs.setOverlayMode(value));
+
+function updateSize() {
+  fontSizeValEl.textContent = fontSizeEl.value + ' px';
+  $('sampleText').style.fontSize = fontSizeEl.value + 'px';
+}
+
+function updateSpeed() {
+  const speed = Number(speedEl.value);
+  speedValEl.textContent = speed + '×';
+  if (preview?.audio) preview.audio.playbackRate = speed;
 }
 
 function stopPreview() {
-  previewGen++; // any in-flight preview await is now stale
-  if (previewAudio) {
-    previewAudio.pause();
-    previewAudio = null;
-  }
-  document.querySelectorAll('.preview').forEach((b) => {
-    b.disabled = false;
-    b.textContent = '▶ Preview';
-    delete b.dataset.playing;
-  });
+  if (!preview) return;
+  const previous = preview;
+  preview = null;
+  previous.audio?.pause();
+  previous.button.dataset.state = 'idle';
+  previous.button.textContent = 'Preview';
+  previous.button.ariaLabel = 'Preview ' + previous.name;
 }
 
-function showSelection(voiceId) {
-  selectedId = voiceId;
-  const isFish = selectedId?.startsWith('fish:');
-  document.getElementById('stabilityrow').hidden = !!isFish;
-  document.getElementById('stabilityhint').hidden = !!isFish;
-}
-
-function selectVoice(v) {
-  showSelection(v.voice_id);
-  document.querySelectorAll('.voice').forEach((el) => {
-    el.classList.toggle('selected', el.dataset.id === selectedId);
-  });
-  window.prefs.setVoice(v.voice_id, v.name);
-}
-
-async function doPreview(v, btn) {
+async function doPreview(voice, button) {
+  const stopping = preview?.button === button;
   stopPreview();
   previewStatusEl.hidden = true;
-  const myGen = ++previewGen; // claim this preview; a newer one/stop invalidates it
-  btn.disabled = true;
-  btn.textContent = '…';
-  try {
-    const res = await window.prefs.preview(v.voice_id, Number(speedEl.value));
-    if (myGen !== previewGen) return;
-    if (res?.error) {
-      stopPreview();
-      previewStatusEl.textContent = res.error;
-      previewStatusEl.hidden = false;
-      return;
-    }
-    if (!res?.audioBase64) throw new Error('No audio was returned.');
-    previewAudio = new Audio('data:audio/mpeg;base64,' + res.audioBase64);
-    previewAudio.preservesPitch = true;
-    previewAudio.playbackRate = Number(speedEl.value);
-    previewAudio.addEventListener('ended', stopPreview);
-    btn.disabled = false;
-    btn.textContent = '■ Stop';
-    btn.dataset.playing = '1';
-    await previewAudio.play();
-  } catch {
-    if (myGen !== previewGen) return;
+  if (stopping) return;
+  const request = { button, name: window.voiceLabel(voice.name).full };
+  preview = request;
+  button.textContent = 'Stop';
+  button.ariaLabel = 'Stop preview of ' + request.name;
+  button.dataset.state = 'loading';
+  const failed = 'Could not play this voice. Try another voice or provider.';
+  function finish(error) {
+    if (preview !== request) return;
     stopPreview();
-    previewStatusEl.textContent = 'Could not play this voice. Try another voice or provider.';
-    previewStatusEl.hidden = false;
+    if (error) {
+      previewStatusEl.textContent = error;
+      previewStatusEl.hidden = false;
+    }
+  }
+  try {
+    const result = await window.prefs.preview(voice.voice_id, Number(speedEl.value));
+    if (preview !== request) return;
+    if (result?.error || !result?.audioBase64) return finish(result?.error || failed);
+    const audio = new Audio('data:audio/mpeg;base64,' + result.audioBase64);
+    request.audio = audio;
+    audio.preservesPitch = true;
+    audio.playbackRate = Number(speedEl.value);
+    audio.addEventListener('ended', () => finish(), { once: true });
+    audio.addEventListener('error', () => finish(failed), { once: true });
+    await audio.play();
+    if (preview === request) button.dataset.state = 'playing';
+  } catch {
+    finish(failed);
   }
 }
 
-function render(filter) {
-  const f = (filter || '').toLowerCase().trim();
-  const shown = voices.filter((v) => {
-    if (providerEl.value && v.provider !== providerEl.value) return false;
-    if (!f) return true;
-    const provText = v.provider === 'fish' ? 'fish audio fish' : 'elevenlabs eleven 11l';
-    return (
-      v.name.toLowerCase().includes(f) ||
-      (v.description || '').toLowerCase().includes(f) ||
-      provText.includes(f) // typing "fish" narrows to that provider
-    );
+function showSelection(voiceId, name) {
+  selectedId = voiceId;
+  const fish = !!voiceId?.startsWith('fish:');
+  $('stabilityrow').hidden = fish;
+  $('stabilityhint').hidden = fish;
+  const label = window.voiceLabel(name);
+  $('active-name').textContent = label.compact;
+  $('current').hidden = !name;
+  $('current').title = 'Show selected voice · ' + label.full;
+  for (const row of listEl.children) {
+    if (!row.dataset.id) continue;
+    const active = row.dataset.id === selectedId;
+    row.classList.toggle('selected', active);
+    row.children[0].ariaPressed = String(active);
+  }
+}
+
+function selectVoice(voice) {
+  if (preview && preview.button.dataset.id !== voice.voice_id) stopPreview();
+  previewStatusEl.hidden = true;
+  showSelection(voice.voice_id, voice.name);
+  window.prefs.setVoice(voice.voice_id, voice.name);
+}
+
+function setTabRow(row) {
+  if (focusedRow === row) return;
+  if (focusedRow) for (const button of focusedRow.children) button.tabIndex = -1;
+  focusedRow = row;
+  if (row) for (const button of row.children) button.tabIndex = 0;
+}
+
+function focusRow(row, column = 0) {
+  if (!row?.dataset.id) return;
+  setTabRow(row);
+  row.children[column].focus({ preventScroll: true });
+  row.scrollIntoView({ block: 'nearest' });
+}
+
+function addLabel(parent, tag, className, value) {
+  const label = document.createElement(tag);
+  label.className = className;
+  label.textContent = value;
+  parent.appendChild(label);
+  return label;
+}
+
+function voiceRow(voice) {
+  const row = document.createElement('div');
+  row.className = 'voice';
+  row.dataset.id = voice.voice_id;
+  const { name, description: subtitle, full } = window.voiceLabel(voice.name);
+  const providerName = voice.provider === 'fish' ? 'Fish Audio' : 'ElevenLabs';
+  const choose = document.createElement('button');
+  choose.className = 'choose';
+  choose.ariaLabel = 'Select ' + full + ', ' + providerName;
+  choose.title = [subtitle, voice.description].filter(Boolean).join(' · ');
+  const initials = addLabel(choose, 'span', 'initial', Array.from(name.trim())[0]?.toUpperCase() || '♪');
+  const hash = Array.from(voice.voice_id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
+  initials.dataset.tone = hash % 6;
+  const meta = addLabel(choose, 'span', 'meta', '');
+  addLabel(meta, 'span', 'vname', name);
+  if (subtitle || voice.description) addLabel(meta, 'span', 'vdesc', subtitle || voice.description);
+  addLabel(choose, 'span', 'provider-name', providerName);
+  addLabel(choose, 'span', 'indicator', '');
+  const button = document.createElement('button');
+  button.className = 'preview';
+  button.textContent = 'Preview';
+  button.ariaLabel = 'Preview ' + full;
+  button.dataset.id = voice.voice_id;
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    doPreview(voice, button);
   });
+  row.appendChild(choose);
+  row.appendChild(button);
+  row.addEventListener('click', () => selectVoice(voice));
+  row.addEventListener('focusin', () => setTabRow(row));
+  row.addEventListener('keydown', event => {
+    const next = {
+      ArrowUp: row.previousElementSibling, ArrowDown: row.nextElementSibling,
+      Home: listEl.firstElementChild, End: listEl.lastElementChild,
+    };
+    if (!Object.hasOwn(next, event.key)) return;
+    event.preventDefault();
+    focusRow(next[event.key], event.target === button ? 1 : 0);
+  });
+  const selected = voice.voice_id === selectedId;
+  choose.ariaPressed = String(selected);
+  row.classList.toggle('selected', selected);
+  choose.tabIndex = button.tabIndex = -1;
+  if (!focusedRow || selected) setTabRow(row);
+  return row;
+}
+
+function render() {
+  stopPreview();
+  previewStatusEl.hidden = true;
+  const filter = searchEl.value.toLowerCase().trim();
+  const shown = voices.filter(voice => {
+    if (provider && voice.provider !== provider) return false;
+    if (!filter) return true;
+    const source = voice.provider === 'fish' ? 'fish audio fish' : 'elevenlabs eleven 11l';
+    return [voice.name, voice.description || '', source].some(s => s.toLowerCase().includes(filter));
+  });
+  setTabRow(null);
   listEl.innerHTML = '';
+  listEl.scrollTop = 0;
+  $('result-count').textContent = shown.length + (shown.length === 1 ? ' voice' : ' voices');
   if (!shown.length) {
-    const d = document.createElement('div');
-    d.className = 'empty';
-    d.textContent = 'No voices match.';
-    listEl.appendChild(d);
+    const message = retryVoicesEl.disabled ? 'Loading voices…'
+      : !voices.length ? 'No voices available. Try again when you’re connected.'
+      : 'No matches. Try a different name or provider.';
+    addLabel(listEl, 'p', 'empty', message);
     return;
   }
-  for (const v of shown) {
-    const row = document.createElement('div');
-    row.className = 'voice' + (v.voice_id === selectedId ? ' selected' : '');
-    row.dataset.id = v.voice_id;
-
-    const radio = document.createElement('div');
-    radio.className = 'radio';
-
-    const meta = document.createElement('div');
-    meta.className = 'meta';
-    const name = document.createElement('div');
-    name.className = 'vname';
-    name.textContent = v.name;
-    if (v.tag === 'default') {
-      const chip = document.createElement('span');
-      chip.className = 'chip';
-      chip.textContent = 'Default';
-      name.appendChild(chip);
-    } else if (v.tag === 'hope') {
-      const chip = document.createElement('span');
-      chip.className = 'chip hope';
-      chip.textContent = 'Hope';
-      name.appendChild(chip);
-    }
-    // Label the speech provider for each backend voice.
-    const prov = document.createElement('span');
-    const isFish = v.provider === 'fish';
-    prov.className = 'chip prov ' + (isFish ? 'fish' : 'el');
-    prov.textContent = isFish ? 'Fish Audio' : 'ElevenLabs';
-    name.appendChild(prov);
-
-    const desc = document.createElement('div');
-    desc.className = 'vdesc';
-    desc.textContent = v.description || '';
-    meta.appendChild(name);
-    if (v.description) meta.appendChild(desc);
-
-    const btn = document.createElement('button');
-    btn.className = 'preview';
-    btn.textContent = '▶ Preview';
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (btn.dataset.playing === '1') {
-        stopPreview();
-      } else {
-        doPreview(v, btn);
-      }
-    });
-
-    row.appendChild(radio);
-    row.appendChild(meta);
-    row.appendChild(btn);
-    row.addEventListener('click', () => selectVoice(v));
-    listEl.appendChild(row);
-  }
+  for (const voice of shown) listEl.appendChild(voiceRow(voice));
 }
 
-async function init() {
-  const cfg = await window.prefs.get();
-  showSelection(cfg.voiceId);
-  renderCombos(cfg.hotkey, cfg.hotkey2);
-  setActiveTheme(cfg.theme || 'system');
-  setActiveMode(cfg.overlayMode === 'menubar' ? 'menubar' : 'floating');
-  if (pauseMusicEl) pauseMusicEl.checked = cfg.pauseMusic !== false;
-  if (openAtLoginEl) openAtLoginEl.checked = !!cfg.openAtLogin;
-  if (fontSizeEl && cfg.fontSize) {
-    fontSizeEl.value = cfg.fontSize;
-    fontSizeValEl.textContent = cfg.fontSize + ' px';
+$('current').addEventListener('click', () => {
+  provider = '';
+  buttons(providers, provider);
+  searchEl.value = '';
+  render();
+  if (focusedRow?.dataset.id === selectedId) focusRow(focusedRow);
+  else {
+    previewStatusEl.textContent = 'Your selected voice is unavailable. Try another voice or provider.';
+    previewStatusEl.hidden = false;
   }
-  setActiveStability(cfg.stability);
-  speedEl.value = cfg.speed;
-  speedValEl.textContent = speedLabel(cfg.speed);
-  await loadVoices();
-}
+});
 
 async function loadVoices() {
   if (retryVoicesEl.disabled) return;
@@ -218,63 +262,51 @@ async function loadVoices() {
   retryVoicesEl.disabled = false;
   voiceNoticeEl.hidden = voices.some(voice => voice.provider === 'fish');
   voiceStatusEl.textContent = voices.length ? 'Could not load Fish Audio voices.' : 'Could not load voices.';
-  render(searchEl.value);
+  render();
+  if (focusedRow && focusedRow.dataset.id === selectedId && listEl.scrollHeight > listEl.clientHeight) {
+    focusedRow.scrollIntoView({ block: 'nearest', container: 'nearest' });
+  }
 }
-
 retryVoicesEl.addEventListener('click', loadVoices);
-providerEl.addEventListener('change', () => render(searchEl.value));
-
-speedEl.addEventListener('input', () => {
-  speedValEl.textContent = speedLabel(speedEl.value);
-});
-speedEl.addEventListener('change', () => {
-  window.prefs.setSpeed(Number(speedEl.value));
-});
-stabilityEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-val]');
-  if (!btn) return;
-  const val = Number(btn.dataset.val);
-  setActiveStability(val);
-  window.prefs.setStability(val);
-});
-
-themeEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-val]');
-  if (!btn) return;
-  setActiveTheme(btn.dataset.val);
-  window.prefs.setTheme(btn.dataset.val);
-});
-
-if (overlayModeEl) {
-  overlayModeEl.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-val]');
-    if (!btn) return;
-    setActiveMode(btn.dataset.val);
-    window.prefs.setOverlayMode(btn.dataset.val);
-  });
-}
 
 let voiceSearchTracked = false;
 searchEl.addEventListener('input', () => {
-  render(searchEl.value);
+  render();
   if (!voiceSearchTracked && searchEl.value.trim()) {
     voiceSearchTracked = true;
     window.prefs.track('voice_search_used', { surface: 'preferences' });
   }
 });
+searchEl.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    focusRow(listEl.firstElementChild);
+  }
+});
 
-if (pauseMusicEl) {
-  pauseMusicEl.addEventListener('change', () => window.prefs.setPauseMusic(pauseMusicEl.checked));
-}
-if (openAtLoginEl) {
-  openAtLoginEl.addEventListener('change', async () => {
-    const r = await window.prefs.setOpenAtLogin(openAtLoginEl.checked);
-    if (r && typeof r.openAtLogin === 'boolean') openAtLoginEl.checked = r.openAtLogin;
-  });
-}
-if (fontSizeEl) {
-  fontSizeEl.addEventListener('input', () => { fontSizeValEl.textContent = fontSizeEl.value + ' px'; });
-  fontSizeEl.addEventListener('change', () => window.prefs.setFontSize(Number(fontSizeEl.value)));
+speedEl.addEventListener('input', updateSpeed);
+speedEl.addEventListener('change', () => window.prefs.setSpeed(Number(speedEl.value)));
+fontSizeEl.addEventListener('input', updateSize);
+fontSizeEl.addEventListener('change', () => window.prefs.setFontSize(Number(fontSizeEl.value)));
+pauseMusicEl.addEventListener('change', () => window.prefs.setPauseMusic(pauseMusicEl.checked));
+openAtLoginEl.addEventListener('change', async () => {
+  const result = await window.prefs.setOpenAtLogin(openAtLoginEl.checked);
+  if (typeof result?.openAtLogin === 'boolean') openAtLoginEl.checked = result.openAtLogin;
+});
+
+async function loadSettings() {
+  const cfg = await window.prefs.get();
+  showSelection(cfg.voiceId, cfg.voiceName);
+  renderCombos(cfg.hotkey, cfg.hotkey2);
+  buttons(themeEl, cfg.theme || 'system');
+  buttons(overlayModeEl, cfg.overlayMode === 'menubar' ? 'menubar' : 'floating');
+  buttons(stabilityEl, cfg.stability);
+  pauseMusicEl.checked = cfg.pauseMusic !== false;
+  openAtLoginEl.checked = !!cfg.openAtLogin;
+  fontSizeEl.value = cfg.fontSize || 20;
+  updateSize();
+  speedEl.value = cfg.speed;
+  updateSpeed();
 }
 
 // ---- shortcuts ----------------------------------------------------------
@@ -312,9 +344,12 @@ function eventToAccel(e) {
   return { mods, key };
 }
 function startRecording(which) {
+  if (recordingWhich) cancelRecording();
   recordingWhich = which;
   const el = which === 2 ? combo2El : combo1El;
-  if (el) { el.classList.add('recording'); el.textContent = 'Press keys…'; }
+  el.dataset.previous = el.textContent;
+  el.classList.add('recording');
+  el.textContent = 'Press keys…';
   scHintEl.textContent = 'Listening… press a ⌃⌥⌘⇧ combo or a function key (F1–F12). Esc to cancel.';
 }
 function stopRecording() {
@@ -328,6 +363,7 @@ document.querySelectorAll('.rec').forEach((b) =>
 );
 document.querySelectorAll('.clr').forEach((b) =>
   b.addEventListener('click', async () => {
+    cancelRecording();
     const res = await window.prefs.setHotkey(2, '');
     renderCombos(res.hotkey, res.hotkey2);
     scHintEl.textContent = 'Removed.';
@@ -340,10 +376,7 @@ document.addEventListener('keydown', async (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') {
-      const c = await window.prefs.get();
-      stopRecording();
-      renderCombos(c.hotkey, c.hotkey2);
-      scHintEl.textContent = DEFAULT_SC_HINT;
+      cancelRecording();
       return;
     }
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) {
@@ -357,7 +390,7 @@ document.addEventListener('keydown', async (e) => {
       } else if (/^(AudioVolume|Media|Browser|Brightness|Launch|Eject)/.test(e.code || '')) {
         scHintEl.textContent = 'That media key isn’t available. For F-keys, hold Fn (top-row keys are media keys by default).';
       } else {
-        scHintEl.textContent = 'That key isn’t supported — try another.';
+        scHintEl.textContent = 'That key isn’t supported. Try another.';
       }
       return;
     }
@@ -374,43 +407,71 @@ document.addEventListener('keydown', async (e) => {
     scHintEl.textContent = res.ok ? 'Saved ✓' : (res.error || 'Could not set that shortcut.');
     return;
   }
-  if (e.key === 'Escape') window.prefs.close();
+  if (e.metaKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    openPanel('voices');
+    searchEl.focus();
+    searchEl.select();
+  }
+  if (e.key === 'Escape') {
+    if (e.target === searchEl && searchEl.value) return;
+    window.prefs.close();
+  }
 }, true);
 
 // If the window loses focus mid-recording, cancel cleanly (keys won't arrive).
-window.addEventListener('blur', () => {
+function cancelRecording() {
   if (!recordingWhich) return;
+  const el = recordingWhich === 2 ? combo2El : combo1El;
+  el.textContent = el.dataset.previous;
   stopRecording();
-  window.prefs.get().then((c) => {
-    renderCombos(c.hotkey, c.hotkey2);
-    scHintEl.textContent = DEFAULT_SC_HINT;
-  });
-});
+  scHintEl.textContent = DEFAULT_SC_HINT;
+}
+window.addEventListener('blur', cancelRecording);
 
 let accountRevision = 0;
+
+function displayBalance(account) {
+  const { charactersLeft: left, minutesLeft, charactersPerPeriod: allowance } = account;
+  const plan = account.plan ? account.plan[0].toUpperCase() + account.plan.slice(1) : '';
+  const count = left == null ? '' : `${left.toLocaleString()} ${left === 1 ? 'character' : 'characters'} left`;
+  let time = '';
+  if (minutesLeft > 0) time = `About ${minutesLeft} min left`;
+  else if (minutesLeft === 0 || left === 0) {
+    time = left > 0 || Number(account.creditsMicros) > 0 ? '< 1 min left' : '0 min left';
+  }
+  $('sideplan').textContent = plan ? plan + ' plan' : 'Account';
+  $('sidetime').textContent = time || count || 'View account';
+  $('plan').hidden = !plan;
+  $('plan').textContent = plan + ' plan';
+  $('account-email').textContent = account.email || '';
+  $('minutes').textContent = time || (count ? '' : 'Balance unavailable');
+  $('characters').textContent = count;
+  const meter = $('credit-meter');
+  // An older period may carry more credits than the current plan offers.
+  meter.hidden = !(allowance > 0 && left >= 0 && left != null && left <= allowance);
+  if (!meter.hidden) {
+    meter.max = allowance;
+    meter.value = left;
+  }
+  const reset = new Date(account.creditsRenewAt);
+  $('renewal').textContent = account.creditsRenewAt && Number.isFinite(reset.getTime())
+    ? (plan === 'Free' ? 'Resets on ' : 'Paid through ') + reset.toLocaleDateString(undefined, { dateStyle: 'medium' })
+    : '';
+  acctInfoEl.textContent = [account.email, plan, count, time].filter(Boolean).join(' · ') || 'Account unavailable';
+}
 
 async function loadAccount() {
   const revision = ++accountRevision;
   try {
     const account = await window.prefs.account();
     if (revision !== accountRevision) return;
-    const summary = [account.email];
-    if (account.plan) summary.push(account.plan[0].toUpperCase() + account.plan.slice(1));
-    if (account.charactersLeft != null) {
-      const count = account.charactersLeft;
-      const estimate = account.minutesLeft > 0 ? ` (≈ ${account.minutesLeft} min)` : '';
-      summary.push(`${count.toLocaleString()} ${count === 1 ? 'character' : 'characters'} left${estimate}`);
-    } else if (account.minutesLeft > 0) {
-      summary.push(`≈ ${account.minutesLeft} min left`);
-    } else if (account.minutesLeft === 0) {
-      summary.push(Number(account.creditsMicros) > 0 ? '< 1 min left' : '0 min left');
-    }
-    acctInfoEl.textContent = summary.filter(Boolean).join(' · ') || 'Account unavailable';
+    displayBalance(account);
     acctMsgEl.textContent = account.error ? 'Could not refresh your balance. Check your connection and reopen Preferences.' : '';
     acctMsgEl.hidden = !account.error;
   } catch {
     if (revision !== accountRevision) return;
-    acctInfoEl.textContent = 'Account unavailable';
+    displayBalance({});
     acctMsgEl.textContent = 'Could not load your account. Check your connection and reopen Preferences.';
     acctMsgEl.hidden = false;
   }
@@ -436,11 +497,14 @@ document.getElementById('btnbilling').addEventListener('click', async () => {
     acctMsgEl.hidden = false;
   }
 });
+if (window.location.hash === '#account') openPanel('account');
+const unsubscribePanel = window.prefs.onPanel(openPanel);
 const unsubscribeAccount = window.prefs.onAccountChanged(loadAccount);
 window.addEventListener('pagehide', () => {
   stopPreview();
+  unsubscribePanel();
   unsubscribeAccount();
 }, { once: true });
-window.addEventListener('focus', loadAccount);
+window.addEventListener('focus', () => { loadAccount(); loadSettings(); });
 loadAccount();
-init();
+loadSettings().then(loadVoices);
