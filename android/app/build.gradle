@@ -1,0 +1,67 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signingValues = ['STORE_FILE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].collectEntries {
+    [(it): providers.environmentVariable("TRISTR_UPLOAD_${it}").orNull]
+}
+if (signingValues.values().any() && !signingValues.values().every()) {
+    throw new GradleException('Set all four TRISTR_UPLOAD_* variables to sign Android releases.')
+}
+
+android {
+    namespace 'ai.pazi.tristrflow.android'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'ai.pazi.tristrflow.android'
+        minSdk 26
+        targetSdk 36
+        versionCode providers.environmentVariable('TRISTR_VERSION_CODE').getOrElse('1').toInteger()
+        versionName '1.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    signingConfigs {
+        if (signingValues.STORE_FILE) {
+            upload {
+                storeFile file(signingValues.STORE_FILE)
+                storePassword signingValues.STORE_PASSWORD
+                keyAlias signingValues.KEY_ALIAS
+                keyPassword signingValues.KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (signingValues.STORE_FILE) signingConfig signingConfigs.upload
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:2.2.21')
+    implementation 'androidx.activity:activity:1.8.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel:2.6.2'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+}
+
+// Use the same artwork as the Mac app and website.
+def syncBrand = tasks.register('syncBrand', Copy) {
+    def assets = rootProject.file('../ios/TristrFlow/Assets.xcassets')
+    from new File(assets, 'BrandMark.imageset/logo.png')
+    from new File(assets, 'Lake.dataset/lake.webp')
+    from(new File(assets, 'GoogleG.imageset/google-g.png')) { rename { 'google_g.png' } }
+    into layout.buildDirectory.dir('generated/brand/drawable-nodpi')
+}
+android.sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/brand'))
+tasks.named('preBuild').configure { dependsOn syncBrand }
+android.sourceSets.androidTest.assets.srcDir rootProject.file('../ios/TristrFlowTests/Fixtures')

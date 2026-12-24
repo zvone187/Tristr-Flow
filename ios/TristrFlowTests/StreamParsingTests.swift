@@ -157,7 +157,9 @@ final class ServiceContractTests: XCTestCase {
     }
 
     func testLoginAndAccountUseTheSameServiceButOnlyAccountReceivesBearerToken() async throws {
+        let token = "tfdesk_" + String(repeating: "a", count: 64)
         ServiceStub.respond = { req in
+            XCTAssertEqual(req.value(forHTTPHeaderField: "X-Tristr-Client"), "ios")
             XCTAssertEqual(req.url?.host, "tristr-flow-5iy7.onrender.com")
             XCTAssertEqual(req.url?.scheme, "https")
             XCTAssertFalse(req.httpShouldHandleCookies)
@@ -166,19 +168,84 @@ final class ServiceContractTests: XCTestCase {
                 XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
                 let body = try ServiceStub.body(req)
                 XCTAssertEqual(body as? [String: String], ["email": "a@example.test", "password": "example-pass"])
-                return (200, #"{"ok":true,"email":"a@example.test","apiToken":"session-token","creditsMicros":"12500"}"#)
+                return (200, #"{"ok":true,"email":"a@example.test","apiToken":"\#(token)","creditsMicros":"12500"}"#)
             }
             XCTAssertEqual(req.url?.path, "/api/me")
             XCTAssertEqual(req.httpMethod, "GET")
-            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer session-token")
-            return (200, #"{"email":"a@example.test","minutesLeft":19,"plan":"free","creditsMicros":"12500"}"#)
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer \(token)")
+            return (200, #"{"email":"a@example.test","minutesLeft":19,"lessExpensiveMinutesLeft":38,"plan":"free","creditsMicros":"12500","charactersLeft":62,"lessExpensiveCharactersLeft":125,"plans":[{"id":"free","characters":4685}]}"#)
         }
         let login = try await client.login(email: "a@example.test", password: "example-pass")
         XCTAssertEqual(login.email, "a@example.test")
         let account = try await client.me(token: login.apiToken)
         XCTAssertEqual(account.email, login.email)
         XCTAssertEqual(account.minutesLeft, 19)
+        XCTAssertEqual(account.lessExpensiveMinutesLeft, 38)
+        XCTAssertEqual(account.charactersLeft, 62)
+        XCTAssertEqual(account.lessExpensiveCharactersLeft, 125)
+        XCTAssertEqual(account.charactersPerPeriod, 4685)
         XCTAssertEqual(account.plan, "free")
+    }
+
+    func testNativeSignupGoogleMigrationAndLogoutUseTheSameSessionContract() async throws {
+        let token = "tfdesk_" + String(repeating: "3", count: 64)
+        ServiceStub.respond = { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "X-Tristr-Client"), "ios")
+            XCTAssertFalse(req.httpShouldHandleCookies)
+            let auth = req.value(forHTTPHeaderField: "Authorization")
+            switch req.url?.path {
+            case "/api/auth/signup":
+                XCTAssertNil(auth)
+                XCTAssertEqual(try ServiceStub.body(req) as? [String: String], ["email": "a@example.test", "password": "signup-pass"])
+            case "/api/auth/google/desktop":
+                XCTAssertNil(auth)
+                XCTAssertEqual(try ServiceStub.body(req) as? [String: String], ["code": "code", "verifier": "proof"])
+            case "/api/auth/desktop-session":
+                XCTAssertEqual(auth, "Bearer prior")
+            case "/api/auth/logout":
+                if let auth {
+                    XCTAssertEqual(auth, "Bearer \(token)")
+                } else {
+                    XCTAssertEqual(try ServiceStub.body(req) as? [String: String], ["revocationProof": "logout-only"])
+                }
+                return (200, #"{"ok":true}"#)
+            default: XCTFail("Unexpected authentication endpoint")
+            }
+            return (200, #"{"email":"a@example.test","apiToken":"\#(token)"}"#)
+        }
+        let signup = try await client.signup(email: "a@example.test", password: "signup-pass")
+        let google = try await client.googleLogin(code: "code", verifier: "proof")
+        let migration = try await client.migrate(token: "prior")
+        XCTAssertEqual([signup.apiToken, google.apiToken, migration.apiToken], [token, token, token])
+        try await client.logout(.token(token))
+        try await client.logout(.proof("logout-only"))
+    }
+
+    func testDeviceAuthenticationRejectsSharedBearerAndFriendlySignupConflict() async throws {
+        ServiceStub.respond = { _ in (200, #"{"email":"a@example.test","apiToken":"shared-token"}"#) }
+        do {
+            _ = try await client.login(email: "a@example.test", password: "hello")
+            XCTFail("A scoped device session is required")
+        } catch { XCTAssertEqual(error as? ServiceError, .badResponse) }
+        ServiceStub.respond = { _ in (409, #"{"error":"conflict"}"#) }
+        do {
+            _ = try await client.signup(email: "a@example.test", password: "signup-pass")
+            XCTFail("An existing account must not be replaced")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("already exists")) }
+    }
+
+    func testCombinedVoiceCataloguePreservesOrderTiersAndRecommendations() async throws {
+        ServiceStub.respond = { req in
+            XCTAssertEqual(req.url?.path, "/api/voices")
+            XCTAssertEqual(req.url?.query, "catalogue=all")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer session")
+            return (200, #"{"voices":[{"voice_id":"id","name":"First","recommended":true},{"voice_id":"fish:alias","name":"Second","recommended":true},{"voice_id":"id","name":"Duplicate"},{"voice_id":"fish:other","name":"More"}]}"#)
+        }
+        let voices = try await client.voices(token: "session")
+        XCTAssertEqual(voices.map(\.name), ["First", "Second", "More"])
+        XCTAssertEqual(voices.map(\.recommended), [true, true, false])
+        XCTAssertEqual(voices.map(\.lessExpensive), [false, true, true])
     }
 
     func testUnauthorizedAccountDiffersFromBadLogin() async {

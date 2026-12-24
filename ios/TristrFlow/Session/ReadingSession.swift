@@ -124,7 +124,8 @@ final class ReadingSession {
 
         let segments = TextSegmenter.segments(of: text)
         analytics.capture(.readingStarted(segmentCount: segments.count))
-        nowPlaying.begin(title: String(text.prefix(60)), artist: voiceName)
+        // Never expose someone's reading text on the lock screen.
+        nowPlaying.begin(title: "Tristr Flow", artist: voiceName)
         log.info("read \(text.utf16.count) chars in \(segments.count) request(s)")
 
         streamTask = Task { [weak self] in

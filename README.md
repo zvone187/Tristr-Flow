@@ -1,11 +1,24 @@
 # Tristr Flow 🔊
 
-A tiny macOS menu-bar app. Select text **anywhere** — a browser, your terminal,
-Claude Code, a PDF — press the hotkey, and it reads the selection aloud with an
-ElevenLabs or Fish Audio voice while a floating overlay **karaoke-highlights the exact word
-being spoken**.
+Tristr Flow reads highlighted text on Mac and pasted or typed text on iPhone, iPad and Android.
+Sign in to the same account with Google or email to use one balance across the apps and
+the [website](https://tristr-flow-5iy7.onrender.com). Less expensive voices use half
+the credits per character. Voice previews and readings follow the same pricing.
 
-## How it works
+## Mobile readers
+
+The [iOS app](ios/README.md) uses SwiftUI and the [Android app](android/README.md)
+uses native Android views. Both use the system browser for Google signup and login.
+The backend validates the Google identity, exchanges a single-use grant for an
+independently revocable device session and streams speech. Device builds use the
+production service. Keep provider credentials and store signing keys outside the apps.
+
+Both apps use the same authenticated voice catalogue, recommendations and balance
+estimates. The mobile [submission files](mobile-store/README.md) include store copy,
+privacy checks and review instructions. Mobile releases have their own build numbers.
+The repository's version tags publish only the Mac app.
+
+## How it works on Mac
 
 1. **Hotkey** — `⌃ Control + ⇧ Shift + Space` (or `⌃ Control + ⌥ Option + D`), global, works in any app.
 2. **Capture** — grabs the current selection from the frontmost app, then
@@ -56,10 +69,9 @@ referrer and may be unavailable if their site requires a login or blocks embeddi
 
 ### Two triggers
 
-`Control+Shift+Space` and `Control+Option+D` both work. (You asked for "W+D" —
-a bare two-letter chord can't be a global shortcut and would misfire constantly
-while typing or gaming, so it's a modifier-anchored `⌃⌥D` instead; change it via
-`SPEAK_HOTKEY2`.)
+`Control+Shift+Space` and `Control+Option+D` are the defaults. Choose shortcuts
+in Preferences. Command+C stays available for Copy. Assigning Command+X to
+reading replaces Cut while Tristr Flow is running. Use Edit > Cut instead.
 
 Tristr Flow checks both native registrations while it is running and retries a
 lost registration after sleep/unlock, periodically, and whenever the tray menu
@@ -70,18 +82,15 @@ text aloud** remains a separate action and never attempts selection capture.
 
 ### Voice, stability & speed
 
-Open **Preferences — Voice & Stability…** from the menu-bar menu (or ⌘,):
+Open **Preferences** from the menu bar or press ⌘, to change your reading settings.
 
-- Pick from ElevenLabs and Fish Audio voices — the two **Hope** voices are pinned
-  at the top (default: *Hope — Clear, Relatable & Charismatic*). Signed-in users
-  get both providers through their Tristr Flow account. **▶ Preview** any voice
-  before choosing.
+- New installations start with **Hope · Your Conversational Bestie**. The
+  recommendations come first. Filter by price, then preview or select a voice.
 - **Stability** (Creative / Natural / Robust) — the one setting the v3 model
   actually honors. Lower = more expressive but can sound *weird/unstable*;
   higher = steadier. **If a voice sounds off, bump it to Natural or Robust.**
   Default is Natural.
-- **Speed** (0.7× – 1.2×) works on older models but is **ignored by v3**, so it's
-  greyed out while v3 is the active model.
+- **Speed** changes the playback rate on your Mac without generating the audio again.
 - Choices persist across restarts. Quick switches are also in the menu-bar menu.
 
 > **Emotion?** In v3, emotion is steered by inline tags in the *text* (e.g.

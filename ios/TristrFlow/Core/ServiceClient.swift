@@ -3,12 +3,26 @@ import Foundation
 struct ServiceLogin: Decodable, Sendable {
     let email: String
     let apiToken: String
+
+    static func isDeviceToken(_ value: String) -> Bool {
+        value.wholeMatch(of: #/^tfdesk_[a-f0-9]{64}$/#) != nil
+    }
 }
 
 struct ServiceAccount: Decodable, Sendable {
+    struct Plan: Decodable, Sendable {
+        let id: String
+        let characters: Int
+    }
+
     let email: String
     let minutesLeft: Int
     let plan: String
+    var lessExpensiveMinutesLeft: Int?
+    var charactersLeft: Int?
+    var lessExpensiveCharactersLeft: Int?
+    var plans: [Plan]?
+    var charactersPerPeriod: Int? { plans?.first(where: { $0.id == plan })?.characters }
 }
 
 struct SpeechRequest: Sendable {
@@ -53,7 +67,7 @@ final class ServiceRedirectPolicy: NSObject, URLSessionTaskDelegate {
 
 struct ServiceClient: Sendable {
     private let session: URLSession
-    private static let serviceURL: URL = {
+    static let serviceURL: URL = {
         #if DEBUG && targetEnvironment(simulator)
         if let override = ProcessInfo.processInfo.environment["TRISTR_TEST_SERVICE_URL"],
            let url = URL(string: override), url.scheme == "http", url.host == "127.0.0.1",
@@ -78,11 +92,43 @@ struct ServiceClient: Sendable {
     }
 
     func login(email: String, password: String) async throws -> ServiceLogin {
-        var request = try Self.request("/api/auth/login", method: "POST")
-        request.httpBody = try JSONEncoder().encode(["email": email, "password": password])
-        let response: ServiceLogin = try await json(request, login: true)
-        guard !response.apiToken.isEmpty, !response.email.isEmpty else { throw ServiceError.badResponse }
+        try await issueDeviceSession("/api/auth/login", body: ["email": email, "password": password], passwordLogin: true)
+    }
+
+    func signup(email: String, password: String) async throws -> ServiceLogin {
+        try await issueDeviceSession("/api/auth/signup", body: ["email": email, "password": password])
+    }
+
+    func googleLogin(code: String, verifier: String) async throws -> ServiceLogin {
+        try await issueDeviceSession("/api/auth/google/desktop", body: ["code": code, "verifier": verifier])
+    }
+
+    func migrate(token: String) async throws -> ServiceLogin {
+        try await issueDeviceSession("/api/auth/desktop-session", body: [:], token: token)
+    }
+
+    func issueDeviceSession(_ path: String, body: [String: String], token: String? = nil,
+                            passwordLogin: Bool = false) async throws -> ServiceLogin {
+        var request = try Self.request(path, method: "POST", token: token)
+        request.httpBody = try JSONEncoder().encode(body)
+        let response: ServiceLogin = try await json(request, login: passwordLogin)
+        guard ServiceLogin.isDeviceToken(response.apiToken), !response.email.isEmpty else { throw ServiceError.badResponse }
         return response
+    }
+
+    func logout(_ credential: LogoutCredential) async throws {
+        struct Reply: Decodable { let ok: Bool }
+        var request = try Self.request("/api/auth/logout", method: "POST")
+        request.timeoutInterval = 10
+        switch credential {
+        case .token(let token):
+            guard ServiceLogin.isDeviceToken(token) else { throw ServiceError.unauthorized }
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        case .proof(let proof):
+            request.httpBody = try JSONEncoder().encode(["revocationProof": proof])
+        }
+        let response: Reply = try await json(request)
+        guard response.ok else { throw ServiceError.badResponse }
     }
 
     func me(token: String) async throws -> ServiceAccount {
@@ -95,11 +141,18 @@ struct ServiceClient: Sendable {
                 let voice_id: String
                 let name: String
                 let description: String?
+                let recommended: Bool?
             }
             let voices: [Item]
         }
-        let catalogue: Catalogue = try await json(Self.request("/api/voices", token: token))
-        return catalogue.voices.map { Voice(id: $0.voice_id, name: $0.name, detail: $0.description ?? "") }
+        var request = try Self.request("/api/voices", token: token)
+        request.url?.append(queryItems: [URLQueryItem(name: "catalogue", value: "all")])
+        let catalogue: Catalogue = try await json(request)
+        var ids = Set<String>()
+        return catalogue.voices.compactMap { item in
+            guard !item.voice_id.isEmpty, !item.name.isEmpty, ids.insert(item.voice_id).inserted else { return nil }
+            return Voice(id: item.voice_id, name: item.name, detail: item.description ?? "", recommended: item.recommended ?? false)
+        }
     }
 
     private static func request(_ path: String, method: String = "GET", token: String? = nil) throws -> URLRequest {
@@ -109,6 +162,7 @@ struct ServiceClient: Sendable {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 90
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("ios", forHTTPHeaderField: "X-Tristr-Client")
         if method == "POST" { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let token {
             guard !token.isEmpty else { throw ServiceError.unauthorized }
@@ -120,7 +174,18 @@ struct ServiceClient: Sendable {
     private func json<T: Decodable>(_ request: URLRequest, login: Bool = false) async throws -> T {
         let (data, response) = try await session.data(for: request, delegate: ServiceRedirectPolicy.shared)
         guard let http = response as? HTTPURLResponse else { throw ServiceError.badResponse }
-        guard (200..<300).contains(http.statusCode) else { throw Self.httpError(http.statusCode, login: login) }
+        guard (200..<300).contains(http.statusCode) else {
+            switch (request.url?.path, http.statusCode) {
+            case ("/api/auth/signup", 409):
+                throw ServiceError.server("An account with that email already exists. Sign in to keep your reading time.")
+            case ("/api/auth/signup", 400):
+                throw ServiceError.server("Enter a valid email address and a password of at least 8 characters.")
+            case ("/api/auth/google/desktop", 400), ("/api/auth/google/desktop", 401):
+                throw ServiceError.server("This Google sign-in expired. Please try again.")
+            default:
+                throw Self.httpError(http.statusCode, login: login)
+            }
+        }
         guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw ServiceError.badResponse }
         return value
     }

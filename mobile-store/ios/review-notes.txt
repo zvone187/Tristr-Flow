@@ -1,0 +1,11 @@
+Use the email and password supplied in the private App Review fields. Google sign-in is optional.
+
+1. Sign in and open Settings. Choose a voice, preview it, then return to the editor.
+2. Enter this original sample and tap Read aloud. Choose Continue when asked to share the sample for speech.
+
+The morning ferry moved slowly across the harbor. From the upper deck, we watched the last lights along the pier fade into the mist. By the time we reached the island, the sky was clear.
+
+3. Follow the highlighted words, pause and resume, change speed, then tap a word in the buffered part to seek. Lock the screen during playback to check background audio.
+4. Open Settings to check the credit balance. Account & privacy contains the link to start deletion. Completing deletion permanently removes the account on every device.
+
+The app streams speech from Tristr Flow using ElevenLabs or Fish Audio. Background audio supports an active reading. A new account includes free credits that reset every 30 days. The account balance also reflects any paid plan obtained through Pazi Checkout on the web. Reading and previews use credits per character. Less expensive voices use half the standard rate. The app has no checkout or purchase button.

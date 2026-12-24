@@ -6,15 +6,45 @@ protocol TokenVault {
     func read() throws -> String?
     func store(_ token: String) throws
     func clear() throws
+    func pendingRevocations() throws -> Set<String>
+    func saveRevocations(_ proofs: Set<String>) throws
 }
 
 struct KeychainStore: TokenVault {
+    private let record: String
+
+    init() { record = "service-session-token" }
+    private init(record: String) { self.record = record }
+
+    private var service: String {
+        #if DEBUG && targetEnvironment(simulator)
+        // A simulator test must never replay a real account credential to a fixture.
+        if ServiceClient.serviceURL.host == "127.0.0.1" {
+            return "ai.pazi.tristrflow.fixture.\(ServiceClient.serviceURL.port ?? 0)"
+        }
+        #endif
+        return "ai.pazi.tristrflow"
+    }
+
     private var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "ai.pazi.tristrflow",
-            kSecAttrAccount as String: "service-session-token",
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: record,
         ]
+    }
+
+    // Keep only logout-only proofs when signing out offline, never old bearer tokens.
+    private var revocations: Self { Self(record: "pending-revocations") }
+
+    func pendingRevocations() throws -> Set<String> {
+        guard let value = try revocations.read() else { return [] }
+        return try JSONDecoder().decode(Set<String>.self, from: Data(value.utf8))
+    }
+
+    func saveRevocations(_ proofs: Set<String>) throws {
+        if proofs.isEmpty { return try revocations.clear() }
+        try revocations.store(String(decoding: JSONEncoder().encode(proofs), as: UTF8.self))
     }
 
     func read() throws -> String? {

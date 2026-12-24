@@ -1,34 +1,81 @@
 import SwiftUI
 
-/// Paste (or type) the text to read.
 struct ComposeView: View {
     @Binding var draft: String
     let onRead: () -> Void
+    let chooseVoice: () -> Void
     @Environment(AppSettings.self) private var settings
+    @Environment(AccountSession.self) private var account
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var editing: Bool
 
     var body: some View {
-        VStack(spacing: 14) {
+        GeometryReader { area in
+            ScrollView {
+                VStack(spacing: compact ? 8 : 16) {
+                    if !editing {
+                        voiceButton
+                    }
+                    editor
+                    readAction
+                }
+                .frame(minHeight: area.size.height)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .padding(.horizontal, compact ? 12 : 20)
+        .padding(.vertical, compact ? 6 : 12)
+    }
+
+    private var compact: Bool { editing || verticalSize == .compact }
+
+    private var voiceButton: some View {
+        Button(action: chooseVoice) {
+            HStack(spacing: 8) {
+                VoiceSummary(voice: settings.voice)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .paperCard()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose voice, \(settings.voice.name), \(settings.voice.priceLabel)")
+        .accessibilityIdentifier("chooseVoice")
+    }
+
+    private var editor: some View {
+        VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $draft)
-                    .font(.system(size: 18))
+                    .focused($editing)
+                    .font(.body)
+                    .foregroundStyle(Theme.text)
                     .scrollContentBackground(.hidden)
+                    .privacySensitive()
                     .padding(10)
+                    .accessibilityLabel("Text to read aloud")
                     .accessibilityIdentifier("composeEditor")
                 if draft.isEmpty {
                     Text("Paste or type the text you want to hear…")
-                        .font(.system(size: 18))
-                        .foregroundStyle(.secondary)
+                        .font(.body)
+                        .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 18)
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.06)))
-
-            HStack(spacing: 12) {
-                // The system paste button reads the clipboard without iOS's
-                // "Allow Paste?" prompt that a plain button would trigger.
+            .frame(minHeight: compact ? 94 : 170, maxHeight: .infinity)
+            Divider()
+            HStack(spacing: 14) {
+                // A native PasteButton avoids unsolicited clipboard access.
                 PasteButton(payloadType: String.self) { strings in
                     let text = strings.joined(separator: "\n")
                     DispatchQueue.main.async {
@@ -43,42 +90,58 @@ struct ComposeView: View {
 
                 if !draft.isEmpty {
                     Button("Clear", role: .destructive) { draft = "" }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
                 }
-                Spacer()
-                Text(wordCount)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize {
+                    Text(wordCount)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Theme.muted)
+                }
+                if editing {
+                    Button("Done") { editing = false }
+                        .fontWeight(.medium)
+                }
             }
+            .frame(minHeight: 50)
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 3)
+        }
+        .paperCard(focused: editing)
+    }
 
-            Button(action: onRead) {
-                Label("Read aloud", systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+    private var readAction: some View {
+        VStack(spacing: 10) {
+            if let profile = account.profile {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock").accessibilityHidden(true)
+                    Text(profile.balanceLabel(for: settings.voice))
+                        .accessibilityIdentifier("editorBalance")
+                    Text("with \(settings.voice.shortName)").lineLimit(1)
+                }
+                .font(.subheadline)
+                .foregroundStyle(Theme.muted)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .tint(Theme.accent)
+            Button {
+                editing = false
+                onRead()
+            } label: {
+                Label("Read aloud", systemImage: "play.fill")
+            }
+            .buttonStyle(PrimaryAction())
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("readAloud")
-
-            VStack(spacing: 3) {
-                let provider = settings.voiceID.hasPrefix("fish:") ? "Fish Audio" : "ElevenLabs"
-                Text("Reading aloud sends your text to Tristr Flow and \(provider) and uses your account credits.")
-                    .foregroundStyle(.secondary)
-                Link("Privacy policy", destination: URL(string: "https://tristr-flow-5iy7.onrender.com/privacy")!)
+            if !editing {
+                Text("Reading uses credits and shares your text with Tristr Flow and its speech provider.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.muted)
             }
-            .font(.footnote)
-            .multilineTextAlignment(.center)
         }
-        .padding()
     }
 
     private var wordCount: String {
         let n = draft.split(whereSeparator: { $0.isWhitespace }).count
-        return n == 1 ? "1 word" : "\(n) words"
+        return n == 1 ? "1 word" : "\(n.formatted()) words"
     }
 }

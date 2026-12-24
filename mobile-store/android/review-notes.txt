@@ -1,0 +1,5 @@
+Choose Sign in. Use the email and password in App access. Google sign-in is optional.
+
+Preview a voice, then enter “The morning ferry moved slowly across the harbor. From the upper deck, we watched the lights fade into the mist.” Tap Read aloud. Choose Continue to share this sample for speech. Pause, resume and change speed in the foreground.
+
+Account shows the shared credit balance and Delete account. Readings and previews use credits. The app has no checkout.

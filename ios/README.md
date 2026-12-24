@@ -1,8 +1,10 @@
 # Tristr Flow for iOS
 
-Sign in with the email and password for an existing Tristr Flow account. Paste a passage and tap **Read aloud**. The service generates speech against the account's credit balance. The reader highlights words as they play. Tap a generated word to seek using the buffered audio.
+Choose **Continue with Google** or use email and password to create an account or sign in. Use the same account on Mac, iOS, Android and the web to share one reading balance. Paste a passage, choose a voice and tap **Read aloud**. Review the text sharing prompt before the first reading. The reader highlights words as they play. Tap a generated word to seek using the buffered audio.
 
-The app uses the same hosted service and accounts as the desktop app. It authenticates at `POST /api/auth/login`, saves the returned account token in the iOS Keychain, and uses it to check the account and request speech at `POST /api/tts`. The service holds the provider credentials. The iOS reader supports curated ElevenLabs voices and Fish Audio voices made available by the service. Read-aloud requests and voice previews both use account credits. An insufficient balance stops the request and leaves the account signed in. Signing out removes the saved session from this device. [Hosted Tristr Flow service](https://tristr-flow-5iy7.onrender.com)
+The app uses the [hosted Tristr Flow service](https://tristr-flow-5iy7.onrender.com). Email authentication uses `POST /api/auth/login` and `POST /api/auth/signup`. Google runs in the system browser with a random state and PKCE challenge. The app validates the callback and exchanges a one-time grant at `POST /api/auth/google/desktop`. Each device keeps a revocable session in Keychain. Existing installs exchange an older account token once. Offline logout keeps only a revocation proof for retry.
+
+The service owns provider credentials, voice availability and billing. The reader uses `GET /api/me`, `GET /api/voices?catalogue=all` and `POST /api/tts`. Previews and readings draw from one balance. Less expensive voices use half as many credits per character. An insufficient balance stops the request and leaves the account signed in. Settings links to the web [account deletion flow](https://tristr-flow-5iy7.onrender.com/delete-account).
 
 ## Run the app and tests
 
@@ -30,9 +32,11 @@ xcrun devicectl device install app --device "$IPHONE_UDID" \
 xcrun devicectl device process launch --device "$IPHONE_UDID" ai.pazi.tristrflow.ios
 ```
 
-The organization profile created on November 8, 2026 covers the registered iPhone through November 8, 2027. Each build uses the expiration date in its own embedded profile. Before that date, install a fresh organization build or the released App Store version. Customers installing from the App Store do not need a development profile. [Apple certificate and distribution guidance](https://developer.apple.com/help/account/certificates/certificates-overview/)
+Each development build uses the expiration date in its own embedded profile. Before that date, install a fresh organization build or the released App Store version. Customers installing from the App Store do not need a development profile. [Apple certificate and distribution guidance](https://developer.apple.com/help/account/certificates/certificates-overview/)
 
 ## Distribute to customers
+
+Start with the [store metadata and review checklist](../mobile-store/README.md), including the outstanding review of login options and billing.
 
 1. In the organization's Apple Developer account, confirm an explicit iOS identifier for `ai.pazi.tristrflow.ios`. In App Store Connect, select its existing iOS app record or create one for that identifier. A development build may use a wildcard profile, so successful device installation alone does not verify a store record. [Create an app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
 2. Give each upload a new build number in `project.yml`, regenerate the project, and archive the Release scheme. In Xcode Organizer, validate the archive and select **Distribute App > App Store Connect** to upload it. For a local distribution package, use the commands below. Exporting requires access to the organization's Apple Distribution signing assets and a matching store profile. [Upload builds](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)

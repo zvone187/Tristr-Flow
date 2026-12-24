@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 targets:
@@ -20,13 +20,18 @@ targets:
     sources:
       - path: TristrFlow
       - path: ../src/analytics-project.json
+        createIntermediateGroups: false
         buildPhase: resources
     info:
       path: TristrFlow/Info.plist
       properties:
+        CFBundleName: Tristr Flow
         CFBundleDisplayName: Tristr Flow
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: ai.pazi.tristrflow.ios.google
+            CFBundleURLSchemes: [ai.pazi.tristrflow.ios]
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         # keep reading with the screen locked or the app in the background

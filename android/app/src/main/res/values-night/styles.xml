@@ -1,0 +1,18 @@
+<resources>
+    <color name="paper">#211D1A</color>
+    <color name="surface">#2E2824</color>
+    <color name="ink">#F6EDE3</color>
+    <color name="muted">#CDBEB2</color>
+    <color name="border">#50453E</color>
+    <color name="accent">#FFAA7D</color>
+    <color name="wash">#482E22</color>
+    <color name="error">#FFAB9E</color>
+    <color name="word">#894316</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

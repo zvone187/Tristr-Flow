@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Tristr Flow</string>
+    <string name="balance_unavailable">Balance unavailable. Tap to retry.</string>
+    <string name="checking_balance">Checking your balance…</string>
+    <string name="balance_details">%1$s PLAN\n\n%2$s with more expensive voices\n%3$s with less expensive voices</string>
+    <string name="balance_estimate">About %1$s left with this voice</string>
+    <color name="brand">#D56837</color>
+    <color name="paper">#FCFAF6</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#24221E</color>
+    <color name="muted">#625E58</color>
+    <color name="border">#E4DED5</color>
+    <color name="accent">#AA401A</color>
+    <color name="wash">#FBEBDD</color>
+    <color name="error">#A22C19</color>
+    <color name="word">#FFDBB0</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

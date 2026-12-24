@@ -1,0 +1,14 @@
+Listen to a draft before you send it, revisit your notes on a walk, or hear a passage from an article. Paste or type the text, choose a voice, and tap Read aloud.
+
+Follow the words
+Tristr Flow highlights words as it reads. Tap a word to hear it again once its audio has loaded. Change the text size or playback speed to suit you.
+
+Keep listening
+Start a reading on your iPhone or iPad. Playback can continue when you switch apps or lock your screen.
+
+Choose a voice
+Preview a short sample before you start. Less expensive voices use half as many credits per character as more expensive voices.
+
+You need an internet connection and a Tristr Flow account. Sign in with Google or use an email address and password. New accounts include free reading credits that reset every 30 days. Readings and previews draw from the same balance across devices. Listening time varies by voice, language, and speed.
+
+When you start a reading, Tristr Flow sends the text to the speech provider for your chosen voice, ElevenLabs or Fish Audio. Only submit text you have permission to share.

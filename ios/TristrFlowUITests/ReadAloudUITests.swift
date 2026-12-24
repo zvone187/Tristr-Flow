@@ -1,3 +1,4 @@
+import CryptoKit
 import Network
 import XCTest
 
@@ -17,6 +18,7 @@ final class ReadAloudUITests: XCTestCase {
         let app = try launch(with: server, captureAnalytics: true)
         let email = app.textFields["signInEmail"]
         XCTAssertTrue(email.waitForExistence(timeout: 12), "A new customer can sign in without a provider key")
+        XCTAssertTrue(app.buttons["signInGoogle"].exists)
         attachScreen(app, name: "Account sign-in")
         enterCredentials(in: app)
 
@@ -36,6 +38,14 @@ final class ReadAloudUITests: XCTestCase {
         editor.tap()
         editor.typeText(ReaderTestService.passage)
         app.buttons["readAloud"].tap()
+        XCTAssertTrue(app.buttons["continueReading"].waitForExistence(timeout: 4))
+        attachScreen(app, name: "Text sharing consent")
+        app.buttons["cancelReading"].tap()
+        XCTAssertTrue(eventually { app.buttons["readAloud"].isHittable })
+        XCTAssertEqual(server.snapshot.reads, 0)
+        app.buttons["readAloud"].tap()
+        XCTAssertTrue(app.buttons["continueReading"].waitForExistence(timeout: 4))
+        app.buttons["continueReading"].tap()
 
         let clock = app.staticTexts["currentTime"]
         let transport = app.buttons["playPause"]
@@ -56,8 +66,15 @@ final class ReadAloudUITests: XCTestCase {
         XCTAssertEqual(server.snapshot.reads, 1, "Seeking reuses the buffered audio")
 
         app.buttons["settings"].tap()
+        let revoke = app.buttons["speechConsent"]
+        XCTAssertTrue(revoke.waitForExistence(timeout: 3))
+        if !revoke.isHittable { app.swipeUp() }
+        revoke.tap()
+        XCTAssertTrue(eventually { !revoke.exists })
+        if !app.buttons["signOut"].isHittable { app.swipeDown() }
         app.buttons["signOut"].tap()
         XCTAssertTrue(email.waitForExistence(timeout: 5))
+        XCTAssertTrue(eventually { server.snapshot.logouts == 1 })
         XCTAssertTrue(eventually {
             server.snapshot.observed("account_action_completed", ["action": "logout", "outcome": "success"])
         })
@@ -85,6 +102,62 @@ final class ReadAloudUITests: XCTestCase {
     }
 
     @MainActor
+    func testNativeGoogleBrowserCallbackAndExchange() throws {
+        continueAfterFailure = false
+        let server = try ReaderTestService()
+        defer { server.stop() }
+        let app = try launch(with: server)
+        let google = app.buttons["signInGoogle"]
+        XCTAssertTrue(google.waitForExistence(timeout: 12))
+        google.tap()
+        // Only consent to the localhost test on this simulator. The fixture
+        // redirects without contacting a Google account or the hosted service.
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let prompt = system.alerts.containing(NSPredicate(format: "label CONTAINS %@", "127.0.0.1")).firstMatch
+        if prompt.waitForExistence(timeout: 4) {
+            let allow = prompt.buttons["Continue"]
+            XCTAssertTrue(eventually { allow.isEnabled && allow.isHittable })
+            allow.tap()
+            if !prompt.waitForNonExistence(timeout: 2), allow.isHittable { allow.tap() }
+        }
+        XCTAssertTrue(app.textViews["composeEditor"].waitForExistence(timeout: 15))
+        XCTAssertEqual(server.snapshot.googleExchanges, 1)
+        XCTAssertEqual(server.snapshot.logins, 0)
+    }
+
+    @MainActor
+    func testSignupAndSelectHalfPriceVoice() throws {
+        continueAfterFailure = false
+        let server = try ReaderTestService()
+        defer { server.stop() }
+        let app = try launch(with: server)
+        let signup = app.segmentedControls["signInMode"].buttons["Create account"]
+        XCTAssertTrue(signup.waitForExistence(timeout: 12))
+        signup.tap()
+        attachScreen(app, name: "Create an account")
+        enterCredentials(in: app, creating: true)
+        let editor = app.textViews["composeEditor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(server.snapshot.signups, 1)
+        XCTAssertEqual(server.snapshot.logins, 0)
+        let balance = app.staticTexts["editorBalance"]
+        XCTAssertTrue(eventually { balance.label.contains("1 min") })
+        attachScreen(app, name: "Reading editor")
+        app.buttons["chooseVoice"].tap()
+        let narrator = app.buttons["voice-fish:tristr-narrator"]
+        XCTAssertTrue(narrator.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["voice-uYXf8XasLslADfZ2MB4u"].exists)
+        XCTAssertTrue(app.buttons["voice-AaOhDHYJ1XLZk74lXhdE"].exists)
+        XCTAssertTrue(app.buttons["voice-fish:sawyer"].exists)
+        attachScreen(app, name: "Recommended voices")
+        narrator.tap()
+        XCTAssertTrue(eventually { balance.label.contains("2 min") })
+        app.buttons["settings"].tap()
+        XCTAssertTrue(eventually { app.staticTexts["readingBalance"].label.contains("2 min") })
+        attachScreen(app, name: "Shared account")
+    }
+
+    @MainActor
     func testLoginRejectsRedirectWithoutSendingPasswordAgain() throws {
         continueAfterFailure = false
         let server = try ReaderTestService(redirectLogin: true)
@@ -108,19 +181,24 @@ final class ReadAloudUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["TRISTR_TEST_SERVICE_URL"] = "http://127.0.0.1:\(port)"
         if captureAnalytics { app.launchEnvironment["TRISTR_TEST_ANALYTICS_URL"] = "http://127.0.0.1:\(port)/batch/" }
-        app.launchArguments = ["-speed", "0.75"]
+        app.launchArguments = ["-speed", "0.75", "-voiceID", "uYXf8XasLslADfZ2MB4u", "-voiceName", "Hope · Your Conversational Bestie"]
         app.launch()
         return app
     }
 
     @MainActor
-    private func enterCredentials(in app: XCUIApplication) {
+    private func enterCredentials(in app: XCUIApplication, creating: Bool = false) {
         let email = app.textFields["signInEmail"]
         email.tap()
         email.typeText(ReaderTestService.email)
         let password = app.secureTextFields["signInPassword"]
         password.tap()
+        if creating, app.buttons["GenerateStrongPasswordButton"].waitForExistence(timeout: 2) {
+            app.buttons["xmark"].tap()
+            XCTAssertTrue(app.buttons["GenerateStrongPasswordButton"].waitForNonExistence(timeout: 3))
+        }
         password.typeText(ReaderTestService.password)
+        XCTAssertTrue(eventually { app.buttons["signInSubmit"].isEnabled })
         app.buttons["signInSubmit"].tap()
     }
 
@@ -147,7 +225,7 @@ private final class ReaderTestService {
     static let email = "reader@example.test"
     static let password = "example-reader-pass"
     static let passage = "Fixtures keep the decoder honest, one frame at a time."
-    static let openingBalance = 100_000
+    static let openingBalance = 187_400
 
     struct AnalyticsEvent {
         let name: String
@@ -166,6 +244,9 @@ private final class ReaderTestService {
         }
 
         var logins = 0
+        var signups = 0
+        var googleExchanges = 0
+        var logouts = 0
         var redirectTargetsReached = 0
         var accountLookups = 0
         var reads = 0
@@ -174,8 +255,10 @@ private final class ReaderTestService {
 
     private let queue = DispatchQueue(label: "TristrFlow.readerTestService")
     private let listener: NWListener
-    private let token = UUID().uuidString
+    private let token = "tfdesk_" + (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
     private let redirectLogin: Bool
+    private let browserCode = String(repeating: "g", count: 43)
+    private var browserChallenge: String?
     private var ledger = Ledger()
     var snapshot: Ledger { queue.sync { ledger } }
     var port: UInt16? { listener.port?.rawValue }
@@ -218,12 +301,38 @@ private final class ReaderTestService {
 
     private func response(to request: HTTPRequest) -> Data {
         if request.endpoint == "POST /batch/" { return ingestAnalytics(request) }
-        if request.endpoint == "POST /api/auth/login" {
+        if request.endpoint.hasPrefix("GET /login?") {
+            let link = String(request.endpoint.dropFirst(4))
+            guard let query = URLComponents(string: link)?.queryItems, query.count == 3,
+                  query.first(where: { $0.name == "mobile" })?.value == "ios",
+                  let state = query.first(where: { $0.name == "state" })?.value,
+                  state.wholeMatch(of: #/[a-zA-Z0-9_-]{43}/#) != nil,
+                  let challenge = query.first(where: { $0.name == "challenge" })?.value else {
+                return json(["error": "invalid_browser_request"], status: 400)
+            }
+            browserChallenge = challenge
+            let location = "ai.pazi.tristrflow.ios://google/callback?state=\(state)&code=\(browserCode)"
+            return Data("HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+        }
+        guard request.headers["x-tristr-client"] == "ios" else { return json(["error": "client_required"], status: 400) }
+        if request.endpoint == "POST /api/auth/google/desktop" {
+            guard let verifier = request.body["verifier"] as? String,
+                  request.body["code"] as? String == browserCode else { return json(["error": "invalid_code"], status: 401) }
+            let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            guard challenge == browserChallenge else { return json(["error": "invalid_verifier"], status: 401) }
+            browserChallenge = nil
+            ledger.googleExchanges += 1
+            return json(["ok": true, "email": Self.email, "apiToken": token])
+        }
+        if request.endpoint == "POST /api/auth/login" || request.endpoint == "POST /api/auth/signup" {
             guard request.body["email"] as? String == Self.email,
                   request.body["password"] as? String == Self.password else {
                 return json(["error": "Wrong email or password."], status: 401)
             }
-            ledger.logins += 1
+            if request.endpoint == "POST /api/auth/signup" { ledger.signups += 1 }
+            else { ledger.logins += 1 }
             if redirectLogin {
                 return Data("HTTP/1.1 307 Temporary Redirect\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
             }
@@ -237,12 +346,23 @@ private final class ReaderTestService {
             return json(["error": "not_authenticated"], status: 401)
         }
         switch request.endpoint {
+        case "POST /api/auth/logout":
+            ledger.logouts += 1
+            return json(["ok": true])
         case "GET /api/me":
             ledger.accountLookups += 1
-            return json(["email": Self.email, "apiToken": token, "creditsMicros": String(ledger.balance),
-                         "creditsDollars": "0.10", "minutesLeft": 1, "plan": "free"])
-        case "GET /api/voices":
-            return json(["voices": []])
+            return json(["email": Self.email, "creditsMicros": String(ledger.balance),
+                         "minutesLeft": 1, "lessExpensiveMinutesLeft": 2, "plan": "free",
+                         "charactersLeft": ledger.balance / 200, "lessExpensiveCharactersLeft": ledger.balance / 100,
+                         "plans": [["id": "free", "characters": 4685]]])
+        case "GET /api/voices?catalogue=all":
+            return json(["voices": [
+                ["voice_id": "uYXf8XasLslADfZ2MB4u", "name": "Hope · Your Conversational Bestie", "recommended": true],
+                ["voice_id": "fish:tristr-narrator", "name": "Narrator", "recommended": true],
+                ["voice_id": "AaOhDHYJ1XLZk74lXhdE", "name": "Caleb · Trusted Guide", "recommended": true],
+                ["voice_id": "fish:sawyer", "name": "Sawyer", "recommended": true],
+                ["voice_id": "other", "name": "Another voice", "recommended": false],
+            ]])
         case "POST /api/tts":
             guard request.body["text"] as? String == Self.passage,
                   let voice = request.body["voiceId"] as? String, !voice.isEmpty else {
@@ -251,7 +371,7 @@ private final class ReaderTestService {
             do {
                 let payload = try audioResponse()
                 ledger.reads += 1
-                ledger.balance -= Self.passage.utf16.count * 200
+                ledger.balance -= Self.passage.utf16.count * (voice.hasPrefix("fish:") ? 100 : 200)
                 return http(status: 200, type: "application/x-ndjson", body: payload)
             } catch {
                 XCTFail("Cannot read fixture: \(error)")
