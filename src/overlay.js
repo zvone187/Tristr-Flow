@@ -16,6 +16,7 @@ const tdurEl = document.getElementById('tdur');
 const closeBtn = document.getElementById('close');
 const playBtn = document.getElementById('playpause');
 const settingsBtn = document.getElementById('settings');
+const billingBtn = document.getElementById('view-billing');
 const speedValEl = document.getElementById('speedval');
 const speedDownBtn = document.getElementById('speeddown');
 const speedUpBtn = document.getElementById('speedup');
@@ -92,6 +93,7 @@ function b64ToBytes(b64) {
 
 // ---- teardown / reset ----------------------------------------------------
 function teardown() {
+  hideBilling();
   if (raf) cancelAnimationFrame(raf);
   raf = null;
   if (audio) {
@@ -485,11 +487,21 @@ function onPlaybackEnded(event) {
   if (window.speak) window.speak.ended();
 }
 
-function showError(message) {
+function hideBilling() {
+  if (document.activeElement === billingBtn) wrapEl.focus({ preventScroll: true });
+  billingBtn.hidden = true;
+}
+
+function showError(message, insufficientCredits = false) {
   if (raf) cancelAnimationFrame(raf);
   raf = null;
   card.classList.add('error');
   textEl.textContent = message;
+  wrapEl.scrollTop = 0;
+  if (insufficientCredits === true) {
+    billingBtn.hidden = false;
+    if (document.activeElement === wrapEl || document.activeElement === playBtn) billingBtn.focus();
+  } else hideBilling();
   setStatus('Error');
   updatePlayBtn();
 }
@@ -634,6 +646,9 @@ settingsBtn.addEventListener('click', () => {
   }
   if (window.speak && window.speak.openSettings) window.speak.openSettings();
 });
+billingBtn.addEventListener('click', () => {
+  if (!billingBtn.hidden) window.speak?.openSettings?.('account');
+});
 if (speedDownBtn) speedDownBtn.addEventListener('click', () => stepSpeed(-1));
 if (speedUpBtn) speedUpBtn.addEventListener('click', () => stepSpeed(1));
 voiceEl.addEventListener('click', (e) => { e.stopPropagation(); if (voicePanel.hidden) openVoicePanel(e.detail === 0); else closeVoicePanel(); });
@@ -658,7 +673,7 @@ const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !voicePanel.hidden) { closeVoicePanel(); return; } // close the picker first
   if (e.code === 'Space' || e.key === ' ') {
-    if (voicePanel.contains(e.target)) return;
+    if (voicePanel.contains(e.target) || e.target === billingBtn) return;
     e.preventDefault();
     togglePause();
   }
@@ -725,7 +740,7 @@ if (window.speak) {
 
   window.speak.onAllDone(() => { flushWord(); markAllGenerated(); allReceived = true; pump(); });
 
-  window.speak.onError(({ message }) => showError(message));
+  window.speak.onError(({ message, insufficientCredits }) => showError(message, insufficientCredits));
 
   window.speak.onFontSize(({ fontSize }) => { if (fontSize) textEl.style.fontSize = fontSize + 'px'; });
 

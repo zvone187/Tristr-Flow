@@ -30,6 +30,8 @@ const { getSelectedText, getFrontmostApplicationPid, probeSelectionAccessibility
 const { readClipboardContent } = require('./clipboard-content');
 const svc = require('./service');
 const { createUpdateController } = require('./update');
+const { createWindowLifecycle, applicationMenu } = require('./window-lifecycle');
+const { billingUrl, isPreferences, actOnUpdate } = require('./preferences-actions');
 const { restoreVoice, mergeVoices, CURATED, isFishVoice } = require('./voices');
 const { segmentsForVoice } = require('./speech-segments');
 const { createDesktopSession } = require('./desktop-session');
@@ -39,7 +41,7 @@ const localserver = require('./localserver');
 const mediaCtl = require('./media');
 const { createAnalytics } = require('./analytics');
 const {
-  createShortcutManager, selectedTextMenuPresentation, isCopyShortcut, restoreShortcuts, shortcutHint,
+  createShortcutManager, selectedTextMenuPresentation, isCopyShortcut, isQuitShortcut, restoreShortcuts, shortcutHint,
 } = require('./shortcut-manager');
 
 // A second background instance can silently lose both global accelerators to
@@ -54,6 +56,7 @@ let trayVoices = CURATED;
 let overlayWin = null;
 let settingsWin = null;
 let onboardingWin = null;
+let billingAfterSetup = false;
 let config = null;
 let state = null; // mutable, persisted: { voiceId, voiceName, speed }
 let busy = false;
@@ -61,6 +64,10 @@ let speakGen = 0; // bumped on every new request / stop, to cancel stale in-flig
 let activeStream = null; // current backend speech request
 let musicPausePromise = null; // resolves to the apps we paused; null when not paused
 let appUpdates = null;
+const lifecycle = createWindowLifecycle({
+  app, powerMonitor, nativeUpdater, closeWindows,
+  isInstalling: () => appUpdates?.state.phase === 'installing',
+});
 let trayMenu = null; // built menu, shown on right-click (or left-click in floating mode)
 let overlayActive = false; // a reading session is in progress (menu-bar toggle is meaningful)
 let shortcutManager = null;
@@ -297,7 +304,7 @@ function createOverlay() {
   // Command-Tab switcher (which sits at a higher system level). 'screen-saver'
   // would sit above the switcher and cover it.
   overlayWin.setAlwaysOnTop(true, 'floating');
-  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   overlayWin.loadFile(path.join(__dirname, 'overlay.html'));
 
   // Never let rendered clipboard HTML navigate or open windows (defense-in-depth
@@ -319,6 +326,11 @@ function createOverlay() {
   overlayWin.on('resized', saveBounds);
   overlayWin.on('moved', saveBounds);
 
+  overlayWin.on('close', (event) => {
+    if (lifecycle.isExiting()) return;
+    event.preventDefault();
+    stopEverything('overlay');
+  });
   overlayWin.on('closed', () => {
     stopOverlayResize(); // never let a drag tick against a dead window
     overlayWin = null;
@@ -553,10 +565,21 @@ function stopEverything(source = 'system') {
   resumeMusicIfNeeded();
 }
 
+function closeWindows() {
+  stopEverything('system');
+  for (const win of [settingsWin, onboardingWin]) {
+    if (win && !win.isDestroyed()) win.close();
+  }
+}
+
 // ---- settings window -----------------------------------------------------
 
 function openSettings(source = 'system', panel) {
-  if (!state.serviceToken) return openOnboarding(source);
+  if (lifecycle.isExiting()) return;
+  if (!state.serviceToken) {
+    if (panel === 'account') billingAfterSetup = true;
+    return openOnboarding(source);
+  }
   captureAnalytics('window_opened', { surface: 'preferences', source });
   if (settingsWin && !settingsWin.isDestroyed()) {
     if (panel) {
@@ -565,11 +588,13 @@ function openSettings(source = 'system', panel) {
       if (contents.isLoadingMainFrame()) contents.once('did-finish-load', navigate);
       else navigate();
     }
+    if (settingsWin.isMinimized()) settingsWin.restore();
     settingsWin.show();
     settingsWin.focus();
     return;
   }
   settingsWin = new BrowserWindow({
+    show: false,
     width: 896,
     height: 664,
     minWidth: 320,
@@ -586,6 +611,8 @@ function openSettings(source = 'system', panel) {
       nodeIntegration: false,
     },
   });
+  settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  settingsWin.webContents.on('will-navigate', event => event.preventDefault());
   settingsWin.loadFile(path.join(__dirname, 'settings.html'), { hash: panel || 'voices' });
   settingsWin.on('closed', () => {
     captureAnalytics('window_closed', { surface: 'preferences' });
@@ -598,13 +625,16 @@ function openSettings(source = 'system', panel) {
 
 // First-run welcome / setup. Also reachable from the tray ("Setup…").
 function openOnboarding(source = 'system') {
+  if (lifecycle.isExiting()) return;
   captureAnalytics('window_opened', { surface: 'onboarding', source });
   if (onboardingWin && !onboardingWin.isDestroyed()) {
+    if (onboardingWin.isMinimized()) onboardingWin.restore();
     onboardingWin.show();
     onboardingWin.focus();
     return;
   }
   onboardingWin = new BrowserWindow({
+    show: false,
     width: 820,
     height: 610,
     title: 'Welcome to Tristr Flow',
@@ -622,6 +652,7 @@ function openOnboarding(source = 'system') {
   onboardingWin.loadFile(path.join(__dirname, 'onboarding.html'));
   onboardingWin.webContents.on('render-process-gone', () => googleSignIn?.abort());
   onboardingWin.on('closed', () => {
+    billingAfterSetup = false;
     googleSignIn?.abort();
     captureAnalytics('window_closed', { surface: 'onboarding' });
     onboardingWin = null;
@@ -677,8 +708,9 @@ function waitRichReady(gen) {
 
 async function speakText(rawText, html, { trigger = 'unknown' } = {}) {
   const signal = accountRequests.signal;
+  const pending = speakGen;
   const token = await session.deviceToken();
-  if (signal.aborted || token !== state.serviceToken) return;
+  if (signal.aborted || token !== state.serviceToken || pending !== speakGen || lifecycle.isExiting()) return;
   if (!token) return openOnboarding();
   const text = (rawText || '').trim();
   const hasHtml = !!(html && html.trim());
@@ -775,7 +807,9 @@ async function speakText(rawText, html, { trigger = 'unknown' } = {}) {
       duration_ms: Date.now() - startedAt,
     });
     if (myGen === speakGen && overlayWin && !overlayWin.isDestroyed()) {
-      overlayWin.webContents.send('overlay:error', { message: String(err.message || err) });
+      overlayWin.webContents.send('overlay:error', {
+        message: String(err.message || err), insufficientCredits: err.status === 402,
+      });
       setTrayState('idle');
     }
     resumeMusicIfNeeded();
@@ -796,6 +830,8 @@ function requestRead(trigger, surface) {
 async function onHotkey(trigger = 'shortcut', { targetPid = 0 } = {}) {
   if (!requestRead(trigger, 'shortcut')) return;
   const signal = accountRequests.signal;
+  const pending = speakGen;
+  const cancelled = () => signal.aborted || pending !== speakGen || lifecycle.isExiting();
   // Second press while the overlay is up = stop & dismiss.
   if (overlayWin && overlayWin.isVisible()) {
     stopEverything();
@@ -810,12 +846,12 @@ async function onHotkey(trigger = 'shortcut', { targetPid = 0 } = {}) {
     // Check again on use so revocation or a grant after the watcher expired
     // takes effect on the first shortcut. No automatic prompt on this path.
     if (!hasAccessibility() && await accessibility.check() !== 'granted') {
-      openOnboarding('shortcut');
+      if (!cancelled()) openOnboarding('shortcut');
       return;
     }
-    if (signal.aborted) return;
+    if (cancelled()) return;
     const { text, html, reason, source } = await getSelectedText({ targetPid });
-    if (signal.aborted) return;
+    if (cancelled()) return;
     if (!text && !html.trim()) {
       captureAnalytics('selection_capture_finished', {
         trigger,
@@ -825,7 +861,7 @@ async function onHotkey(trigger = 'shortcut', { targetPid = 0 } = {}) {
       });
       if (reason === 'not-trusted') {
         await accessibility.check();
-        openOnboarding('shortcut');
+        if (!cancelled()) openOnboarding('shortcut');
       } else if (reason === 'secure-input') {
         notify(
           "Can't read selection",
@@ -941,9 +977,25 @@ async function checkUpdates({ manual = false } = {}) {
       reason: 'network-error',
       error_name: e && e.name ? e.name : 'Error',
     });
-    if (manual) notify('Update check failed', String(e.message || e));
+    if (manual) notify('Update check failed', 'Check your connection and try again.');
   }
 }
+
+function updateSnapshot() {
+  const version = app.getVersion();
+  return appUpdates?.snapshot(version) || { version, phase: 'unsupported' };
+}
+
+ipcMain.handle('update:get', event => isPreferences(event, settingsWin) ? updateSnapshot() : null);
+ipcMain.handle('update:act', (event, expected) => {
+  if (!isPreferences(event, settingsWin)) return null;
+  return actOnUpdate(expected, {
+    snapshot: updateSnapshot,
+    check: () => checkUpdates({ manual: true }),
+    download: () => downloadAppUpdate('preferences'),
+    install: restartForUpdate,
+  });
+});
 
 function startUpdateChecks() {
   if (!app.isPackaged || process.platform !== 'darwin') return;
@@ -953,6 +1005,9 @@ function startUpdateChecks() {
     nativeUpdater,
     onChange(next, previous) {
       updateTrayMenu();
+      if (settingsWin && !settingsWin.isDestroyed()) {
+        settingsWin.webContents.send('update:changed', updateSnapshot());
+      }
       if (next.phase === 'ready' && previous.phase === 'downloading') {
         notify(`Tristr Flow ${next.version} is ready`, 'Click to restart and install the update.', restartForUpdate);
       }
@@ -1083,6 +1138,7 @@ function updateTrayMenu() {
     { label: 'Read clipboard text aloud', click: speakFromClipboard },
     { type: 'separator' },
     { label: 'Preferences…', click: () => openSettings('tray'), accelerator: 'Command+,' },
+    { label: 'Plans & Billing…', click: () => openSettings('tray', 'account') },
     { label: 'Account setup…', click: () => openOnboarding('tray') },
     { label: `Voice:  ${state.voiceName}`, submenu: voiceItems },
     { label: 'Stability', submenu: stabilityItems },
@@ -1126,7 +1182,7 @@ function updateTrayMenu() {
       click: () => checkUpdates({ manual: true }),
     });
   }
-  template.push({ label: 'Quit Tristr Flow', click: () => app.quit() });
+  template.push({ label: 'Quit Tristr Flow', click: lifecycle.quitFromTray });
   trayMenu = Menu.buildFromTemplate(template); // shown via popUpContextMenu (see createTray)
 }
 
@@ -1274,7 +1330,8 @@ ipcMain.handle('accessibility:repair', (event) => {
   return repairInProgress;
 });
 
-ipcMain.handle('account:get', async () => {
+ipcMain.handle('account:get', async event => {
+  if (!isPreferences(event, settingsWin)) return { signedIn: false };
   try {
     const me = await session.refresh();
     if (me) {
@@ -1284,6 +1341,8 @@ ipcMain.handle('account:get', async () => {
         lessExpensiveCharactersLeft: me.lessExpensiveCharactersLeft,
         lessExpensiveMinutesLeft: me.lessExpensiveMinutesLeft,
         minutesLeft: me.minutesLeft, plan: me.plan, creditsRenewAt: me.creditsRenewAt,
+        plans: me.plans, billingAvailable: me.billingAvailable,
+        needsBillingVerification: me.needsBillingVerification, hasBillingSession: me.hasBillingSession,
         charactersPerPeriod: me.plans?.find(plan => plan.id === me.plan)?.characters,
       };
     }
@@ -1293,11 +1352,12 @@ ipcMain.handle('account:get', async () => {
   return { signedIn: !!state.serviceToken, mode: accountMode(), email: state.serviceEmail };
 });
 
-// The browser uses its own sign-in. Never add a desktop session to this URL.
-ipcMain.handle('account:openBilling', async () => {
-  if (!state.serviceToken) return { ok: false };
+ipcMain.handle('account:openBilling', async (event, plan) => {
+  if (!state.serviceToken || !isPreferences(event, settingsWin)) return { ok: false };
+  const url = billingUrl(config.serviceBaseUrl, plan);
+  if (!url) return { ok: false };
   captureAnalytics('billing_opened', { surface: 'preferences', account_mode: accountMode() });
-  await shell.openExternal(new URL('/account', config.serviceBaseUrl).href);
+  await shell.openExternal(url);
   return { ok: true };
 });
 
@@ -1382,6 +1442,7 @@ ipcMain.on('onboarding:finish', () => {
     surface: 'onboarding',
     account_mode: accountMode(),
   });
+  if (billingAfterSetup) openSettings('onboarding', 'account');
   if (onboardingWin && !onboardingWin.isDestroyed()) onboardingWin.close();
 });
 
@@ -1426,6 +1487,12 @@ ipcMain.on('settings:setPauseMusic', (_e, { value, source = 'preferences' }) => 
 ipcMain.handle('settings:setHotkey', (_e, { which, accel, source = 'preferences' }) => {
   const oldH1 = state.hotkey;
   const oldH2 = state.hotkey2;
+  if (isQuitShortcut(accel)) {
+    return {
+      ok: false, hotkey: oldH1, hotkey2: oldH2,
+      error: '⌘Q closes Tristr Flow windows. Choose another reading shortcut.',
+    };
+  }
   if (isCopyShortcut(accel) || (accel && accel === (which === 2 ? oldH1 : oldH2))) {
     return {
       ok: false, hotkey: oldH1, hotkey2: oldH2,
@@ -1602,13 +1669,16 @@ ipcMain.on('overlay:ended', () => {
   }
 });
 ipcMain.on('overlay:close', () => stopEverything('overlay'));
-ipcMain.on('overlay:openSettings', (_event, panel) => openSettings('overlay', panel === 'voices' ? 'voices' : undefined));
+ipcMain.on('overlay:openSettings', (_event, panel) => {
+  if (panel === 'account') stopEverything('overlay');
+  openSettings('overlay', ['voices', 'account'].includes(panel) ? panel : undefined);
+});
 
 // ---- lifecycle -----------------------------------------------------------
 
 if (hasSingleInstanceLock) {
   const reopen = () => {
-    if (!tray) return;
+    if (!tray || lifecycle.isExiting()) return;
     if (!hasAccessibility() || !state.onboarded || !state.serviceToken || onboardingWin) openOnboarding('system');
     else openSettings('system');
   };
@@ -1616,13 +1686,16 @@ if (hasSingleInstanceLock) {
     refreshHotkeys('second-instance');
     reopen();
   });
-  app.on('activate', reopen);
+  app.on('activate', (_event, hasVisibleWindows) => {
+    if (lifecycle.canReopen(hasVisibleWindows)) reopen();
+  });
 }
 
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
+  if (process.platform === 'darwin') lifecycle.start();
   config = loadConfig({ packaged: app.isPackaged });
   const saved = settingsStore.load();
-  const { hotkey, hotkey2, repairedCopy } = restoreShortcuts(saved, config);
+  const { hotkey, hotkey2, repairedCopy, repairedQuit } = restoreShortcuts(saved, config);
   state = {
     ...restoreVoice(saved, config),
     speed: clampSpeed(saved.speed != null ? saved.speed : config.speed),
@@ -1700,11 +1773,13 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   });
   if (state.serviceToken) await accessibility.check();
 
-  if (app.dock) app.dock.hide();
-
-  // Standard Edit menu so ⌘C / ⌘A / ⌘V / ⌘X work in every window (needed for
-  // selecting + copying the read-aloud text in the overlay).
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]));
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu({
+      openPreferences: () => openSettings('system'),
+      openBilling: () => openSettings('system', 'account'),
+      closeWindows,
+    })));
+  }
 
   createOverlay();
   const reg = registerHotkeys();
@@ -1729,6 +1804,9 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     notify('Hotkey registration failed', `Could not register ${hotkeyLabel(state.hotkey)}. It may be in use by another app.`);
   } else if (repairedCopy) {
     notify('⌘C is available for Copy again', `Use ${hotkeyLabel(state.hotkey)} to read. Click to change shortcuts.`,
+      () => openSettings('system', 'shortcuts'));
+  } else if (repairedQuit) {
+    notify('⌘Q closes Tristr Flow windows', `Use ${hotkeyLabel(state.hotkey)} to read. Click to change shortcuts.`,
       () => openSettings('system', 'shortcuts'));
   }
   if (state.hotkey2 && !reg.h2) {
@@ -1779,6 +1857,9 @@ app.on('will-quit', () => {
 // Give the final small analytics batch a bounded chance to flush so a recently
 // recorded event is not dropped on a fast exit.
 app.on('before-quit', (event) => {
+  // A window dismissal is not a quit. Never delay macOS shutdown or Squirrel.
+  if (process.platform === 'darwin' && !lifecycle.canFlushAnalytics()) return;
+  if (!analyticsShutdownStarted) stopEverything('system');
   if (!appQuitCaptured) {
     appQuitCaptured = true;
     captureAnalytics('app_quit', {

@@ -32,6 +32,7 @@ function setup() {
   const get = id => elements.get(id);
   get('voicepanel').hidden = true;
   const document = Object.assign(element(), { getElementById: get, createElement: element, querySelectorAll: () => [] });
+  for (const el of elements.values()) el.focus = () => { document.activeElement = el; };
   const events = {};
   const speak = { started() {}, paused() {}, ended() {}, listVoices: () => new Promise(() => {}), currentVoiceId: () => null };
   for (const name of ['Loading', 'Segment', 'Chunk', 'AllDone', 'Error', 'FontSize', 'Speed', 'Stop']) {
@@ -143,6 +144,36 @@ test('More voices specifically requests the voice library when opening Preferenc
   get('voice').click();
   get('voicemore').click();
   assert.deepEqual(panels, [undefined, 'voices']);
+});
+
+test('only account credit errors show the billing action and a new read clears it', () => {
+  const { get, document, events, speak } = setup();
+  const panels = [];
+  speak.openSettings = panel => panels.push(panel);
+  const billing = get('view-billing');
+  const payload = '<img src=x onerror=alert(1)> Not enough credits.';
+  assert.equal(billing.hidden, true);
+  events.Error({ message: payload });
+  assert.equal(billing.hidden, true);
+  billing.click();
+  assert.deepEqual(panels, []);
+  get('textwrap').focus();
+  events.Error({ message: payload, insufficientCredits: true });
+  assert.equal(get('text').textContent, payload);
+  assert.equal(get('text').innerHTML, '');
+  assert.equal(billing.hidden, false);
+  assert.equal(document.activeElement, billing);
+  billing.click();
+  assert.deepEqual(panels, ['account']);
+  events.Loading({ gen: 2, voice: 'Hope', speed: 1 });
+  assert.equal(billing.hidden, true);
+  assert.equal(document.activeElement, get('textwrap'));
+  events.Error({ message: 'Not enough credits.', insufficientCredits: true });
+  events.Error({ message: 'Voice unavailable.', insufficientCredits: false });
+  assert.equal(billing.hidden, true);
+  events.Error({ message: 'Not enough credits.', insufficientCredits: true });
+  events.Stop();
+  assert.equal(billing.hidden, true);
 });
 
 test('picker navigation skips headings and uses the same price labels in both windows', () => {

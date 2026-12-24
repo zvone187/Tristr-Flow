@@ -9,8 +9,18 @@ function createUpdateController({ updater, nativeUpdater, onChange, onError }) {
   updater.allowDowngrade = false;
 
   let state = { phase: 'idle' };
+  let checked = false;
+  let errorMessage = null;
+  function snapshot(version) {
+    return {
+      version, phase: state.phase, availableVersion: state.version || null,
+      percent: state.percent ?? null, checked, error: errorMessage,
+    };
+  }
+
   function changeState(next) {
     const previous = state;
+    if (['checking', 'downloading', 'installing'].includes(next.phase)) errorMessage = null;
     state = next;
     onChange(next, previous);
   }
@@ -18,9 +28,11 @@ function createUpdateController({ updater, nativeUpdater, onChange, onError }) {
   function handleError(error) {
     const { phase, version } = state;
     if (phase === 'downloading') {
+      errorMessage = 'Download failed. Try again.';
       changeState({ phase: 'available', version });
       onError('download', error);
     } else if (phase === 'installing') {
+      errorMessage = 'Could not install the update. Try restarting again.';
       changeState({ phase: 'ready', version });
       onError('install', error);
     }
@@ -46,13 +58,17 @@ function createUpdateController({ updater, nativeUpdater, onChange, onError }) {
     try {
       const result = await updater.checkForUpdates();
       const version = result?.updateInfo?.version;
-      if (result?.isUpdateAvailable) {
+      if (!result || !version) throw new Error('The update feed returned no version.');
+      checked = true;
+      if (result.isUpdateAvailable) {
         changeState({ phase: 'available', version });
         return { available: true, version, newlyAvailable: version !== previous.version };
       }
       changeState({ phase: 'idle' });
-      return result ? { available: false, version, newlyAvailable: false } : null;
+      return { available: false, version, newlyAvailable: false };
     } catch (error) {
+      checked = false;
+      errorMessage = 'Could not check for updates. Please try again.';
       changeState(previous);
       throw error;
     }
@@ -78,7 +94,7 @@ function createUpdateController({ updater, nativeUpdater, onChange, onError }) {
     }
   }
 
-  return { get state() { return state; }, check, download, install };
+  return { get state() { return state; }, check, download, install, snapshot };
 }
 
 module.exports = { createUpdateController };

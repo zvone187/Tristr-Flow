@@ -102,7 +102,7 @@ test('insufficient account credit still points to billing for both HTTP and stre
     }, async baseUrl => {
       await assert.rejects(serviceSynthesize({ baseUrl, token: 'account-token', voiceId: 'fish:v1', text: 'Preview' }), error => {
         assert.equal(error.status, 402);
-        assert.match(previewError(error), /upgrade or manage plan/i);
+        assert.match(previewError(error), /open account in preferences to upgrade or manage your plan/i);
         return true;
       });
     });

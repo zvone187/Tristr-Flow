@@ -16,11 +16,13 @@ const tick = () => new Promise(setImmediate);
 function openPreferences(account, { api = {}, Audio } = {}) {
   const elements = new Map();
   const created = [];
+  const document = new EventTarget();
   function element() {
     const el = new EventTarget();
     return Object.assign(el, {
       textContent: '', value: '', dataset: {}, style: {}, classList: { toggle() {}, remove() {} },
       querySelectorAll: () => [], children: [], appendChild(child) { el.children.push(child); },
+      focus() { document.activeElement = el; },
     });
   }
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) elements.set(id, element());
@@ -33,10 +35,14 @@ function openPreferences(account, { api = {}, Audio } = {}) {
   Object.defineProperty(elements.get('list'), 'innerHTML', {
     set() { this.children = []; },
   });
-  const document = new EventTarget();
+  const tabs = [...html.matchAll(/ data-panel="([^"]+)"/g)].map(([, panel]) => {
+    const tab = element();
+    tab.dataset.panel = panel;
+    return tab;
+  });
   Object.assign(document, {
     getElementById: id => elements.get(id),
-    querySelectorAll: selector => created.filter(el => '.' + el.className === selector),
+    querySelectorAll: selector => selector === 'nav button' ? tabs : created.filter(el => '.' + el.className === selector),
     createElement: () => { const el = element(); created.push(el); return el; },
   });
   const window = new EventTarget();
@@ -54,8 +60,151 @@ function openPreferences(account, { api = {}, Audio } = {}) {
     ...api,
   };
   vm.runInNewContext(labels + '\n' + script, { window, document, Audio });
-  return { get: id => elements.get(id), balanceChanged: () => signalChange(), window, preview: () => document.querySelectorAll('.preview')[0], logouts: () => logouts };
+  return { get: id => elements.get(id), balanceChanged: () => signalChange(), window, document, preview: () => document.querySelectorAll('.preview')[0], logouts: () => logouts };
 }
+
+const freePlan = {
+  signedIn: true, email: 'reader@example.test', plan: 'free', billingAvailable: true,
+  plans: [
+    { id: 'pro', name: 'Pro', priceUsd: 29, minutes: 150, lessExpensiveMinutes: 300 },
+    { id: 'basic', name: 'Basic', priceUsd: 15, minutes: 75, lessExpensiveMinutes: 150 },
+  ],
+};
+
+test('Upgrade plan opens native Account, then each offer opens only its chosen plan', async () => {
+  const targets = [];
+  const prefs = openPreferences(async () => freePlan, {
+    api: { async openBilling(plan) { targets.push(plan); return { ok: true }; } },
+  });
+  await tick();
+  assert.equal(prefs.get('upgrade').hidden, false);
+  prefs.get('upgrade').dispatchEvent(new Event('click'));
+  assert.deepEqual(targets, []);
+  assert.equal(prefs.get('account').hidden, false);
+  assert.equal(prefs.get('voices').hidden, true);
+  assert.equal(prefs.get('offers').hidden, false);
+  assert.equal(prefs.get('btnbilling').hidden, true);
+  assert.equal(prefs.document.activeElement, prefs.get('choose-basic'));
+  assert.equal(prefs.get('basic-price').textContent, '$15');
+  assert.equal(prefs.get('basic-minutes').textContent, '75 min');
+  assert.equal(prefs.get('pro-price').textContent, '$29');
+  assert.equal(prefs.get('pro-longer').textContent, '300 min');
+  assert.match(html, /continue with the same account/i);
+  prefs.get('choose-basic').dispatchEvent(new Event('click'));
+  prefs.get('choose-pro').dispatchEvent(new Event('click'));
+  assert.deepEqual(targets, ['basic'], 'no second launch while the first is opening');
+  await tick();
+  prefs.get('choose-pro').dispatchEvent(new Event('click'));
+  await tick();
+  assert.deepEqual(targets, ['basic', 'pro']);
+});
+
+test('a refresh replaces plan prices, hides checkout for paid or pending users and offers only safe billing routes', async () => {
+  let account = freePlan;
+  const targets = [];
+  const prefs = openPreferences(async () => account, {
+    api: { async openBilling(...args) { targets.push(args); return { ok: true }; } },
+  });
+  await tick();
+  account = { ...freePlan, plans: freePlan.plans.map(plan => ({ ...plan, priceUsd: 16.25, minutes: 81 })) };
+  await prefs.balanceChanged();
+  assert.equal(prefs.get('basic-price').textContent, '$16.25');
+  assert.equal(prefs.get('basic-minutes').textContent, '81 min');
+  for (const [status, label] of [
+    [{ plan: 'pro' }, 'Manage subscription'],
+    [{ plan: 'basic', billingAvailable: false }, 'Manage subscription'],
+    [{ needsBillingVerification: true }, 'Verify purchase'],
+    [{ hasBillingSession: true }, 'Verify purchase'],
+    [{ billingAvailable: false }, 'Open account'],
+  ]) {
+    account = { ...freePlan, ...status };
+    await prefs.balanceChanged();
+    assert.equal(prefs.get('upgrade').hidden, true);
+    assert.equal(prefs.get('offers').hidden, true);
+    assert.equal(prefs.get('btnbilling').hidden, false);
+    assert.equal(prefs.get('billing-label').textContent, label);
+    prefs.get('choose-basic').dispatchEvent(new Event('click'));
+    prefs.get('btnbilling').dispatchEvent(new Event('click'));
+    await tick();
+    assert.deepEqual(targets.pop(), []);
+  }
+  account = { ...freePlan, plans: [freePlan.plans[0]] };
+  await prefs.balanceChanged();
+  assert.equal(prefs.get('offers').hidden, true);
+  prefs.get('btnbilling').dispatchEvent(new Event('click'));
+  assert.deepEqual(targets, [['plans']]);
+});
+
+test('software controls track live changes, ignore stale replies and send the visible action phase', async () => {
+  const initial = { phase: 'idle', version: '0.1.12', checked: false };
+  const actions = [];
+  let changed;
+  let reply;
+  let removed = false;
+  const prefs = openPreferences(async () => freePlan, {
+    api: {
+      getUpdate: async () => initial,
+      onUpdateChanged(callback) { changed = callback; return () => { removed = true; }; },
+      actOnUpdate(phase) { actions.push(phase); return new Promise(resolve => { reply = resolve; }); },
+    },
+  });
+  await tick();
+  const button = prefs.get('btnupdate');
+  const update = (phase, extra) => changed({ ...initial, phase, availableVersion: '0.1.13', ...extra });
+  assert.equal(prefs.get('software').hidden, false);
+  assert.equal(prefs.get('app-version').textContent, 'Tristr Flow 0.1.12');
+  assert.equal(button.textContent, 'Check for updates');
+  button.dispatchEvent(new Event('click'));
+  button.dispatchEvent(new Event('click'));
+  update('checking');
+  assert.equal(button.disabled, true);
+  update('available');
+  reply(initial);
+  await tick();
+  assert.equal(button.textContent, 'Download update');
+  assert.match(prefs.get('update-status').textContent, /0\.1\.13/);
+  button.dispatchEvent(new Event('click'));
+  update('downloading', { percent: 42 });
+  assert.equal(button.disabled, true);
+  assert.match(button.textContent, /42%/);
+  update('ready');
+  assert.equal(button.textContent, 'Restart to update');
+  button.dispatchEvent(new Event('click'));
+  assert.deepEqual(actions, ['idle', 'available', 'ready']);
+  update('installing');
+  assert.equal(button.disabled, true);
+  update('ready', { error: 'Could not restart.' });
+  assert.equal(prefs.get('update-status').textContent, 'Could not restart.');
+  assert.equal(button.disabled, false);
+  update('idle', { checked: true });
+  assert.match(prefs.get('update-status').textContent, /up to date/);
+  update('unsupported');
+  assert.equal(button.hidden, true);
+  prefs.window.dispatchEvent(new Event('pagehide'));
+  assert.equal(removed, true);
+});
+
+test('Preferences preload sends only the selected plan or update phase and removes event listeners', () => {
+  const sends = [];
+  const ipcRenderer = new (require('node:events').EventEmitter)();
+  ipcRenderer.invoke = (...args) => sends.push(args);
+  let api;
+  const contextBridge = { exposeInMainWorld(_name, methods) { api = methods; } };
+  vm.runInNewContext(fs.readFileSync(path.join(src, 'settings-preload.js'), 'utf8'), {
+    require: () => ({ contextBridge, ipcRenderer }),
+  });
+  api.openBilling('basic');
+  api.openBilling();
+  api.getUpdate();
+  api.actOnUpdate('ready');
+  assert.deepEqual(sends, [['account:openBilling', 'basic'], ['account:openBilling'], ['update:get'], ['update:act', 'ready']]);
+  const events = [];
+  const remove = api.onUpdateChanged(state => events.push(state.phase));
+  ipcRenderer.emit('update:changed', {}, { phase: 'checking' });
+  remove();
+  ipcRenderer.emit('update:changed', {}, { phase: 'idle' });
+  assert.deepEqual(events, ['checking']);
+});
 
 test('account controls display an exhausted Basic balance and work while voices load', async () => {
   let charactersLeft = 0;
@@ -183,7 +332,7 @@ test('an exhausted preview directs the user to the account controls', async () =
   prefs.preview().dispatchEvent(new Event('click'));
   await tick();
   assert.equal(prefs.get('previewStatus').hidden, false);
-  assert.match(prefs.get('previewStatus').textContent, /not enough credits.*upgrade or manage plan/i);
+  assert.match(prefs.get('previewStatus').textContent, /not enough credits.*open account in preferences/i);
 });
 
 test('changing voice tiers changes the reading estimate without changing the credit meter', async () => {

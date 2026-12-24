@@ -153,6 +153,29 @@ test('download and signature verification failures each allow retry with one err
   assert.equal(controller.state.phase, 'ready');
 });
 
+test('Preferences receives current state, progress, and safe retry information', async () => {
+  let result = null;
+  const { updater, controller } = setup({ checkForUpdates: async () => result });
+  const snapshot = () => controller.snapshot('0.1.9');
+  assert.equal(snapshot().checked, false);
+  await assert.rejects(controller.check(), /no version/);
+  assert.equal(snapshot().checked, false);
+  assert.match(snapshot().error, /check/);
+  result = available;
+  await controller.check();
+  assert.deepEqual(snapshot(), {
+    version: '0.1.9', phase: 'available', availableVersion: '0.1.10',
+    percent: null, checked: true, error: null,
+  });
+  await controller.download();
+  updater.emit('download-progress', { percent: 30 });
+  assert.equal(snapshot().percent, 30);
+  updater.emit('error', new Error('Private upstream URL'));
+  assert.equal(snapshot().error, 'Download failed. Try again.');
+  await controller.download();
+  assert.equal(snapshot().error, null);
+});
+
 test('a native install failure restores the restart action', async () => {
   const { updater, nativeUpdater, calls, errors, controller } = setup();
   await controller.check();

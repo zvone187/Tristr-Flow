@@ -38,6 +38,7 @@ nav [aria-current] svg { color: var(--accent); }
 #balance span { display: block; font-size: 13px; font-weight: 600; }
 #balance #sideplan { color: var(--muted); font-size: 12px; font-weight: 480; margin-bottom: 2px; }
 #balance svg { position: absolute; top: calc(50% - 8px); right: 8px; width: 16px; height: 16px; color: var(--muted); }
+#upgrade { margin-top: -12px; padding: 9px 10px; font-size: 13px; }
 .lake {
   height: clamp(68px, 25vh, 185px); flex-shrink: 0;
   margin: -20px -14px 0; background: url('ui/lake.webp') 97% bottom / cover;
@@ -194,38 +195,83 @@ kbd {
 kbd.recording { color: var(--accent-ink); background: var(--tint); }
 .clr { color: var(--muted); border-radius: 8px; display: grid; place-items: center; width: 26px; height: 26px; }
 .clr:hover { background: var(--soft); color: var(--text); }
-.account-card { overflow: hidden; padding: 0; }
-#account-image { height: clamp(96px, 18vh, 164px); background: url('ui/lake.webp') center 44% / cover; }
-.account-content { padding: 24px; }
+/* Account, plans and app updates */
+#account { display: flex; flex-direction: column; gap: 18px; padding-block: 26px 20px; }
+#account > * { flex: none; }
+#account header { margin: 0; }
+#account header > div { min-width: 0; }
+.account-card { overflow: hidden; padding: 0; display: flex; }
+#account-image { flex: 1 0 22%; background: url('ui/listener.webp') 58% 42% / cover; }
+.account-content { padding: 16px 18px; flex: 1 1 78%; }
 #account h2 { font-size: 17px; }
 #account-email { user-select: text; overflow-wrap: anywhere; }
-.plan { color: var(--accent-ink); background: var(--tint); font-size: 13px; font-weight: 620; padding: 4px 11px; border-radius: 40px; }
-#minutes { font: 460 34px/1.15 var(--serif); letter-spacing: -.035em; margin: 20px 0 3px; }
-#characters, #renewal { font-size: 14px; color: var(--muted); }
-#credit-meter { display: block; width: 100%; appearance: none; height: 8px; margin: 16px 0 10px; }
+.plan { color: var(--accent-ink); background: var(--tint); font-size: 12px; font-weight: 620; padding: 3px 10px; border-radius: 40px; }
+.balance-stats { display: flex; gap: 0 12px; align-items: baseline; flex-wrap: wrap; margin-top: 9px; }
+#minutes { font: 460 29px/1.15 var(--serif); letter-spacing: -.035em; }
+#characters, #renewal { font-size: 13px; color: var(--muted); }
+#credit-meter { display: block; width: 100%; appearance: none; height: 6px; margin: 7px 0 9px; }
 #credit-meter::-webkit-progress-bar { background: var(--soft); border-radius: 6px; }
 #credit-meter::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
-#renewal { font-size: 13px; }
-#acctmsg { margin-top: 14px; color: var(--error); }
-#btnbilling { margin-top: 24px; }
-.hint { margin: 14px 0 22px; }
-#btnlogout { padding: 8px 18px; font-size: 13px; }
+#acctmsg { color: var(--error); }
+#billing { display: grid; gap: 10px; }
+#billing > .heading-line { flex-wrap: wrap; row-gap: 2px; }
+#billing-hint { flex-basis: auto; }
+#btnbilling { justify-self: start; padding: 9px 16px; }
+#offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.offer {
+  display: flex; flex-direction: column; text-align: left;
+  background: var(--surface); border-radius: 16px; border: 1px solid var(--border);
+  box-shadow: var(--shadow); padding: 12px 16px;
+}
+.offer > * { width: 100%; }
+.offer .heading-line { font-size: 16px; letter-spacing: -.02em; }
+.offer svg { width: 16px; height: 16px; color: var(--muted); }
+.offer .price { color: var(--muted); margin: 5px 0 6px; font-size: 13px; }
+.price strong { color: var(--text); font: 480 30px/1.1 var(--serif); letter-spacing: -.04em; }
+.allowance { font-size: 13px; color: var(--muted); line-height: 1.65; }
+.allowance b { display: inline-block; font-weight: 610; color: var(--text); min-width: 58px; }
+.choose-plan {
+  display: block; margin-top: 10px; padding: 7px; border-radius: 99px;
+  font-size: 13px; font-weight: 600; text-align: center;
+  color: var(--text); background: var(--soft);
+}
+#choose-pro .choose-plan { color: var(--primary-text); background: var(--primary); }
+.offer:hover:not(:disabled), .offer:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--tint); }
+.offer:hover:not(:disabled) :is(svg, .heading-line) { color: var(--accent-ink); }
+.offer:active:not(:disabled) { background: color-mix(in srgb, var(--surface), var(--tint) 35%); }
+#software { display: flex; align-items: center; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+#software svg { color: var(--muted); width: 21px; height: 21px; }
+#software h2 { font-size: 14px; }
+#software > div { flex: 1; }
+#update-status { overflow-wrap: anywhere; }
+#update-status.error { color: var(--error); }
 
 @media (min-width: 761px) and (max-height: 554px) {
   aside { gap: 14px; padding-top: 9px; }
   .lake { display: none; }
   nav { gap: 1px; }
   nav button { padding-block: 8px; }
-  #balance { margin-bottom: 14px; }
+  aside { padding-bottom: 14px; }
+  #upgrade { margin-top: -6px; }
 }
 @media (max-width: 760px) {
   body { display: flex; flex-direction: column; }
   aside { flex: none; display: block; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border); }
+  aside:has(#upgrade:not([hidden])) { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+  nav { flex: 1; }
+  #upgrade { margin: 0; padding-block: 6px; }
   nav { display: flex; gap: 2px; }
   nav button { flex: 1; justify-content: center; padding: 7px 4px; gap: 6px; font-size: 13px; }
   .lake, .brand, #balance { display: none; }
   main { flex: 1; }
   main section { padding: 22px; }
+  #account { padding-block: 18px; gap: 14px; }
+  #account-image { display: none; }
+  .account-content { padding: 12px 16px; }
+}
+@media (min-width: 761px) and (max-width: 818px), (max-width: 595px) {
+  .allowance > span { display: none; }
+  .offer { padding-inline: 12px; }
 }
 @media (max-width: 565px) {
   aside { padding: 6px; }
@@ -253,9 +299,50 @@ kbd.recording { color: var(--accent-ink); background: var(--tint); }
   #list { margin-top: 10px; }
   #providers button { padding-inline: 7px; }
   .account-card { padding: 0; }
-  .account-content { padding: 17px; }
+  .account-content { padding: 12px; }
+  #upgrade { font-size: 12px; padding: 6px 10px; }
+  #upgrade svg { display: none; }
+  #offers { gap: 8px; }
+  #software { flex-wrap: wrap; }
+  #software svg { display: none; }
+  #software > div { flex: 1 1 136px; }
+  #btnupdate { padding-inline: 9px; }
   #minutes { font-size: 28px; }
   .setting input[type="range"] { width: 42%; }
+}
+@media (max-width: 455px) {
+  aside:has(#upgrade:not([hidden])) nav button { font-size: 0; gap: 0; }
+  aside:has(#upgrade:not([hidden])) nav svg { display: block; width: 18px; height: 18px; }
+  .offer { padding: 10px; border-radius: 12px; }
+  .allowance { font-size: 12px; line-height: 1.35; }
+  .allowance b { display: block; margin-top: 4px; }
+  .price strong { font-size: 25px; }
+  .offer .price { margin: 4px 0; font-size: 12px; }
+  #renewal { font-size: 12px; }
+}
+@media (max-height: 620px) {
+  #account { gap: 12px; padding-block: 16px; }
+  #account h1 { font-size: 32px; }
+  .account-content { padding: 12px; }
+  .offer { padding-block: 10px; }
+}
+@media (max-height: 540px), (max-width: 455px) and (max-height: 620px) {
+  #account:has(#offers:not([hidden])) .account-card { order: 1; }
+  #software { order: 2; }
+}
+@media (max-height: 408px) {
+  #account { gap: 9px; padding-block: 10px; }
+  #account:has(#offers:not([hidden])) #billing { order: -1; gap: 6px; }
+  #account:has(#offers:not([hidden])) #acctmsg { order: -1; }
+  #account .hint { font-size: 12px; }
+  .choose-plan { display: none; }
+  .offer { padding-block: 8px; }
+}
+@media (min-width: 761px) and (max-height: 370px) {
+  aside { gap: 10px; }
+  .brand { display: none; }
+  nav button { padding-block: 5px; }
+  #balance { padding-block: 6px; }
 }
 @media (max-width: 400px) {
   .choose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 4px; }

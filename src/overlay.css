@@ -394,6 +394,19 @@ button:enabled:active { transform: scale(.96); }
   border-radius: 12px;
 }
 .error #dot { color: var(--error); }
+#textwrap:has(#view-billing:not([hidden])) {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: safe center; gap: 14px;
+}
+#textwrap:has(#view-billing:not([hidden])) #text { flex: none; text-align: center; text-wrap: balance; }
+#view-billing {
+  flex: none; gap: 7px; padding: 9px 16px; border-radius: 99px;
+  font-weight: 600; color: var(--primary-text); background: var(--primary);
+}
+#view-billing:hover { background: color-mix(in srgb, var(--primary), var(--bg) 14%); }
+#view-billing svg { width: 16px; height: 16px; }
+/* Keep playback controls available if part of the read is already buffered. */
+#card:has(#view-billing:not([hidden])) #timerow:has(#playpause:disabled) { display: none; }
 
 @media (max-width: 510px) {
   #bar { gap: 4px; grid-template-columns: minmax(0, 1fr) minmax(0, 41%) minmax(0, 1fr); }
@@ -417,6 +430,9 @@ button:enabled:active { transform: scale(.96); }
   .vrow .vmeta { padding-block: 5px; }
 }
 @media (max-height: 256px) {
+  #textwrap:has(#view-billing:not([hidden])) { padding-block: 6px; gap: 8px; }
+  #textwrap:has(#view-billing:not([hidden])) #text { padding: 6px 9px; font-size: 13px !important; }
+  #view-billing { font-size: 13px; padding-block: 7px; }
   .picker-heading { display: none; }
   #voicepanel { max-height: calc(100% - var(--bar-height) - 2px); }
   #voicepreviewstatus { font-size: 12px; padding-block: 3px; line-height: 1.3; }

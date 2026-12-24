@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {
   createShortcutManager,
   isCopyShortcut,
+  isQuitShortcut,
   restoreShortcuts,
   shortcutHint,
   selectedTextMenuPresentation,
@@ -51,7 +52,41 @@ test('Copy stays free during startup, recovery, and re-registration', () => {
   }
 });
 
-test('an upgrade repairs only Copy conflicts and never changes valid custom shortcuts', () => {
+test('Quit stays free in both shortcut slots during startup, recovery, and re-registration', () => {
+  for (const quit of ['Command+Q', 'Cmd+Q', 'cmdorctrl+q', 'CommandOrControl+Q', 'Super+Q', 'Meta+Q', 'Q + Cmd']) {
+    assert.ok(isQuitShortcut(quit));
+    const globalShortcut = fakeGlobalShortcut();
+    const manager = createShortcutManager({ globalShortcut, onShortcut() {} });
+    for (const pair of [[quit, 'Control+Q'], ['Control+Q', quit]]) {
+      manager.registerAll(...pair);
+      manager.repair();
+      manager.refreshAll();
+      assert.ok(globalShortcut.isRegistered('Control+Q'));
+      assert.ok(!globalShortcut.registerCalls.includes(quit));
+    }
+  }
+  assert.equal(isQuitShortcut('Control+Q'), false);
+  assert.equal(isQuitShortcut('Command+Shift+Q'), false);
+});
+
+test('an upgrade repairs Quit conflicts without duplicating or overwriting other shortcuts', () => {
+  const config = { hotkey: 'Control+Shift+Space', hotkey2: 'Control+Alt+D' };
+  const repaired = { repairedCopy: false, repairedQuit: true };
+  assert.deepEqual(restoreShortcuts({ hotkey: 'Command+Q', hotkey2: 'Control+Q' }, config),
+    { hotkey: config.hotkey, hotkey2: 'Control+Q', ...repaired });
+  assert.deepEqual(restoreShortcuts({ hotkey: 'Command+X', hotkey2: 'Cmd+Q' }, config),
+    { hotkey: 'Command+X', hotkey2: '', ...repaired });
+  assert.deepEqual(restoreShortcuts({ hotkey: 'Command+Q', hotkey2: config.hotkey }, config),
+    { hotkey: config.hotkey, hotkey2: '', ...repaired });
+  assert.deepEqual(restoreShortcuts({ hotkey: 'Command+C', hotkey2: 'Cmd+Q' }, config),
+    { hotkey: config.hotkey, hotkey2: '', repairedCopy: true, repairedQuit: true });
+  assert.deepEqual(restoreShortcuts({}, { hotkey: 'Cmd+Q', hotkey2: 'Command+Q' }),
+    { hotkey: config.hotkey, hotkey2: '', ...repaired });
+  assert.deepEqual(restoreShortcuts({ hotkey: 'Control+Q', hotkey2: '' }, config),
+    { hotkey: 'Control+Q', hotkey2: '', repairedCopy: false });
+});
+
+test('an upgrade repairs Copy conflicts and never changes valid custom shortcuts', () => {
   const config = { hotkey: 'Control+Shift+Space', hotkey2: 'Control+Alt+D' };
   const custom = { hotkey: 'Command+X', hotkey2: 'Control+X' };
   assert.deepEqual(restoreShortcuts(custom, config), { ...custom, repairedCopy: false });

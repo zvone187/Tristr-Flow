@@ -125,9 +125,17 @@ Open **Preferences** to view the balance shared with your Tristr Flow account. R
 
 If Accessibility is enabled but the app still cannot read a selection, open **Setup** from the menu bar. Expand **Already enabled in System Settings?**, select **Repair permission**, confirm, then enable the installed app again. This clears only Tristr Flow's Accessibility permission. It preserves account details, other permissions and settings. If macOS prevents the reset, remove the old entry in Accessibility settings and add the copy in Applications using **+**.
 
+### Windows and the menu bar
+
+When Tristr Flow is active, **Command+Q** closes all its windows and stops the reading. Your shortcuts stay available. An open or minimized window keeps Tristr Flow in Command+Tab. Closing the last window returns it to the menu bar. To quit completely, right-click the Tristr Flow menu bar icon and choose **Quit Tristr Flow**.
+
+### Plans and billing
+
+Choose **Plans & Billing…** from the menu bar or **Upgrade plan** in Preferences. Free accounts can compare Basic and Pro. Choose a plan, sign in with the same account in your browser and review the plan before opening Pazi Checkout. After payment, follow the verification link in your email, then return to Preferences to refresh your balance. Subscribers can manage their plan from the same account screen.
+
 ### Updates
 
-Open the Tristr Flow menu and choose **Check for Updates…** to check immediately. When an update is available, choose **Download Update**. After macOS verifies the signed update, choose **Restart to Install** to apply it and reopen Tristr Flow. You can also quit and reopen the app after the update is ready.
+Open **Preferences > Account** and choose **Check for updates** below your plan. You can also choose **Check for Updates…** from the menu bar. Download the update, then use the restart button once macOS verifies it. Software updates are available on every plan.
 
 If your copy opens a browser when you download an update, install the [latest signed DMG](https://github.com/zvone187/Tristr-Flow/releases/latest) once to get the in-app updater.
 

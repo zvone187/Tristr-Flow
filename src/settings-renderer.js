@@ -41,9 +41,14 @@ function openPanel(id) {
     tab.ariaCurrent = active ? 'page' : null;
     $(tab.dataset.panel).hidden = !active;
   }
+  if (id === 'account') $('account').scrollTop = 0;
 }
 tabs.forEach(tab => tab.addEventListener('click', () => openPanel(tab.dataset.panel)));
 $('balance').addEventListener('click', () => openPanel('account'));
+$('upgrade').addEventListener('click', () => {
+  openPanel('account');
+  ($('offers').hidden ? $('btnbilling') : $('choose-basic')).focus({ preventScroll: true });
+});
 
 function buttons(group, value) {
   group.querySelectorAll('button').forEach(button => {
@@ -427,6 +432,37 @@ function cancelRecording() {
 window.addEventListener('blur', cancelRecording);
 
 let accountRevision = 0;
+const planIds = ['basic', 'pro'];
+
+function displayBilling(account) {
+  const free = account.plan === 'free';
+  const pending = account.needsBillingVerification || (free && account.hasBillingSession);
+  const upgrade = free && !pending && !account.error && account.signedIn !== false && account.billingAvailable !== false;
+  const plans = planIds.map(id => Array.isArray(account.plans) && account.plans.find(plan => plan?.id === id));
+  const offers = upgrade && account.billingAvailable === true && plans.every(plan =>
+    plan?.name && [plan.priceUsd, plan.minutes, plan.lessExpensiveMinutes].every(value => Number.isFinite(value) && value > 0));
+  $('billing').hidden = account.signedIn === false || (!account.signedIn && !account.plan);
+  $('upgrade').hidden = !upgrade;
+  $('offers').hidden = !offers;
+  $('btnbilling').hidden = offers;
+  $('btnbilling').dataset.plan = upgrade ? 'plans' : '';
+  $('billing-title').textContent = upgrade ? 'Upgrade plan' : pending ? 'Verify your purchase' : 'Billing';
+  $('billing-label').textContent = upgrade ? 'View plans' : pending ? 'Verify purchase'
+    : account.plan && !free ? 'Manage subscription' : 'Open account';
+  if (offers) {
+    for (const plan of plans) {
+      const price = plan.priceUsd.toLocaleString('en-US', {
+        style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(plan.priceUsd) ? 0 : 2,
+      });
+      $(plan.id + '-name').textContent = plan.name;
+      $(plan.id + '-price').textContent = price;
+      $(plan.id + '-minutes').textContent = plan.minutes.toLocaleString() + ' min';
+      $(plan.id + '-longer').textContent = plan.lessExpensiveMinutes.toLocaleString() + ' min';
+      $('choose-' + plan.id).ariaLabel = 'Choose ' + plan.name + ', ' + price + ' per month. '
+        + plan.minutes + ' minutes with more expensive voices or ' + plan.lessExpensiveMinutes + ' minutes with less expensive voices.';
+    }
+  }
+}
 
 function displayBalance(account) {
   latestBalance = account;
@@ -469,11 +505,13 @@ async function loadAccount() {
     const account = await window.prefs.account();
     if (revision !== accountRevision) return;
     displayBalance(account);
+    displayBilling(account);
     acctMsgEl.textContent = account.error ? 'Could not refresh your balance. Check your connection and reopen Preferences.' : '';
     acctMsgEl.hidden = !account.error;
   } catch {
     if (revision !== accountRevision) return;
     displayBalance({});
+    displayBilling({});
     acctMsgEl.textContent = 'Could not load your account. Check your connection and reopen Preferences.';
     acctMsgEl.hidden = false;
   }
@@ -492,13 +530,77 @@ btnLogout.addEventListener('click', async () => {
     btnLogout.disabled = false;
   }
 });
-document.getElementById('btnbilling').addEventListener('click', async () => {
-  const result = await window.prefs.openBilling().catch(() => null);
-  if (!result?.ok) {
+const billingButtons = [$('btnbilling'), ...planIds.map(id => $('choose-' + id))];
+async function openBilling(plan) {
+  const button = $('btnbilling');
+  if (button.disabled || $('billing').hidden) return;
+  if (plan ? $('offers').hidden : button.hidden) return;
+  for (const control of billingButtons) control.disabled = true;
+  try {
+    const target = plan || button.dataset.plan;
+    const result = await (target ? window.prefs.openBilling(target) : window.prefs.openBilling());
+    if (!result?.ok) throw new Error('Browser unavailable');
+    acctMsgEl.hidden = true;
+  } catch {
     acctMsgEl.textContent = 'Could not open your account. Check your default browser and try again.';
     acctMsgEl.hidden = false;
+    acctMsgEl.scrollIntoView?.({ block: 'nearest' });
+  } finally {
+    for (const control of billingButtons) control.disabled = false;
   }
+}
+$('btnbilling').addEventListener('click', () => openBilling());
+for (const id of planIds) $('choose-' + id).addEventListener('click', () => openBilling(id));
+
+// Keep the update control separate from account billing. An updater event
+// may supersede an in-flight reply to either the initial query or a click.
+let updateRevision = 0;
+const updateButton = $('btnupdate');
+function displayUpdate(state) {
+  if (!state?.phase) return;
+  updateRevision++;
+  $('software').hidden = false;
+  $('app-version').textContent = 'Tristr Flow ' + state.version;
+  const version = state.availableVersion ? 'Version ' + state.availableVersion : 'An update';
+  const progress = state.percent == null ? '' : ' ' + Math.round(state.percent) + '%';
+  const actions = {
+    idle: ['Check for updates', state.checked ? 'You’re up to date.' : 'Software updates'],
+    checking: ['Checking…', 'Looking for a new version.'],
+    available: ['Download update', version + ' is available.'],
+    downloading: ['Downloading…' + progress, state.percent === 100 ? 'Verifying the update.' : 'Downloading the update.'],
+    ready: ['Restart to update', version + ' is ready to install.'],
+    installing: ['Restarting…', 'Installing the update.'],
+    unsupported: ['', 'Automatic updates are unavailable for this installation.'],
+  };
+  const [label, status] = actions[state.phase] || actions.unsupported;
+  updateButton.dataset.phase = state.phase;
+  updateButton.textContent = label;
+  updateButton.hidden = !label;
+  updateButton.disabled = !['idle', 'available', 'ready'].includes(state.phase);
+  $('update-status').textContent = state.error || status;
+  $('update-status').classList.toggle('error', !!state.error);
+}
+
+async function loadUpdate(phase) {
+  const revision = ++updateRevision;
+  updateButton.disabled = true;
+  try {
+    const state = await (phase ? window.prefs.actOnUpdate(phase) : window.prefs.getUpdate());
+    if (!state?.phase) throw new Error('No update status');
+    if (revision === updateRevision) displayUpdate(state);
+  } catch {
+    if (revision !== updateRevision) return;
+    $('software').hidden = false;
+    $('update-status').textContent = 'Could not check the update status. Try again.';
+    $('update-status').classList.toggle('error', true);
+    updateButton.disabled = false;
+  }
+}
+updateButton.addEventListener('click', () => {
+  if (!updateButton.disabled) loadUpdate(updateButton.dataset.phase);
 });
+const unsubscribeUpdate = window.prefs.onUpdateChanged?.(displayUpdate);
+if (window.prefs.getUpdate) loadUpdate();
 if (window.location.hash === '#account') openPanel('account');
 const unsubscribePanel = window.prefs.onPanel(openPanel);
 const unsubscribeAccount = window.prefs.onAccountChanged(loadAccount);
@@ -506,6 +608,7 @@ window.addEventListener('pagehide', () => {
   stopPreview();
   unsubscribePanel();
   unsubscribeAccount();
+  unsubscribeUpdate?.();
 }, { once: true });
 window.addEventListener('focus', () => { loadAccount(); loadSettings(); });
 loadAccount();

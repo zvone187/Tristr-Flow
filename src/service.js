@@ -118,7 +118,7 @@ function ttsHttpError(status, body, voiceId) {
 }
 
 function previewError(error) {
-  if (error.status === 402) return 'Not enough credits for a preview. Choose “Upgrade or manage plan” in Preferences.';
+  if (error.status === 402) return 'Not enough credits for a preview. Open Account in Preferences to upgrade or manage your plan.';
   if (error.code === 'PROVIDER_UNAVAILABLE') return error.message;
   return 'Could not play this voice. Try a different one.';
 }

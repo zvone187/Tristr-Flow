@@ -1,7 +1,6 @@
 'use strict';
 
-// Never claim Copy globally. Selection capture itself may issue this shortcut,
-// even when the user triggers a reading with the other key or the menu.
+// Leave Copy available to selection capture and Quit to the foreground app.
 function isCommandKey(accel, key) {
   const parts = String(accel || '').toLowerCase().split('+').map(part => part.trim());
   return parts.length === 2 && parts.includes(key) && parts.some(part =>
@@ -10,6 +9,14 @@ function isCommandKey(accel, key) {
 
 function isCopyShortcut(accel) {
   return isCommandKey(accel, 'c');
+}
+
+function isQuitShortcut(accel) {
+  return isCommandKey(accel, 'q');
+}
+
+function isReservedShortcut(accel) {
+  return isCopyShortcut(accel) || isQuitShortcut(accel);
 }
 
 function shortcutHint(primary, secondary) {
@@ -21,9 +28,11 @@ function shortcutHint(primary, secondary) {
 function restoreShortcuts(saved, config) {
   const primary = saved.hotkey || config.hotkey;
   const alternate = saved.hotkey2 ?? config.hotkey2;
-  const hotkey = isCopyShortcut(primary) ? 'Control+Shift+Space' : primary;
-  const hotkey2 = isCopyShortcut(alternate) || alternate === hotkey ? '' : alternate;
-  return { hotkey, hotkey2, repairedCopy: isCopyShortcut(primary) || isCopyShortcut(alternate) };
+  const hotkey = isReservedShortcut(primary) ? 'Control+Shift+Space' : primary;
+  const hotkey2 = isReservedShortcut(alternate) || alternate === hotkey ? '' : alternate;
+  const result = { hotkey, hotkey2, repairedCopy: isCopyShortcut(primary) || isCopyShortcut(alternate) };
+  if (isQuitShortcut(primary) || isQuitShortcut(alternate)) result.repairedQuit = true;
+  return result;
 }
 
 function createShortcutManager({ globalShortcut, onShortcut }) {
@@ -65,7 +74,7 @@ function createShortcutManager({ globalShortcut, onShortcut }) {
   }
 
   function tryRegister(accelerator) {
-    if (!accelerator || isCopyShortcut(accelerator)) return false;
+    if (!accelerator || isReservedShortcut(accelerator)) return false;
     try {
       return !!globalShortcut.register(accelerator, onShortcut);
     } catch {
@@ -140,4 +149,6 @@ function selectedTextMenuPresentation({ accessibilityGranted, status }) {
   };
 }
 
-module.exports = { createShortcutManager, selectedTextMenuPresentation, isCopyShortcut, restoreShortcuts, shortcutHint };
+module.exports = {
+  createShortcutManager, selectedTextMenuPresentation, isCopyShortcut, isQuitShortcut, restoreShortcuts, shortcutHint,
+};

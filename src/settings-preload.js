@@ -29,6 +29,15 @@ contextBridge.exposeInMainWorld('prefs', {
     return () => ipcRenderer.removeListener('account:changed', handler);
   },
   logout: () => ipcRenderer.invoke('account:logout', { source: 'preferences' }),
-  openBilling: () => ipcRenderer.invoke('account:openBilling'),
+  openBilling: (plan) => plan === undefined
+    ? ipcRenderer.invoke('account:openBilling')
+    : ipcRenderer.invoke('account:openBilling', plan),
+  getUpdate: () => ipcRenderer.invoke('update:get'),
+  actOnUpdate: (phase) => ipcRenderer.invoke('update:act', phase),
+  onUpdateChanged: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('update:changed', handler);
+    return () => ipcRenderer.removeListener('update:changed', handler);
+  },
   track: (event, properties) => ipcRenderer.send('analytics:track', { event, properties }),
 });
