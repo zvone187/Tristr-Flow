@@ -22,6 +22,14 @@ function withEnv(values, fn) {
   }
 }
 
+test('fresh installations default to Hope Your Conversational Bestie', () => {
+  withEnv({ SPEAK_VOICE_ID: '', SPEAK_VOICE_NAME: '' }, () => {
+    const config = loadConfig({ packaged: true });
+    assert.equal(config.voiceId, 'uYXf8XasLslADfZ2MB4u');
+    assert.equal(config.voiceName, 'Hope · Your Conversational Bestie');
+  });
+});
+
 test('allows backend product tracking to be disabled', () => {
   withEnv({ POSTHOG_DISABLED: 'true' }, () => {
     assert.equal(loadConfig().analyticsDisabled, true);

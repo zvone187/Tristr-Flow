@@ -5,6 +5,9 @@ const assert = require('node:assert/strict');
 
 const {
   createShortcutManager,
+  isCopyShortcut,
+  restoreShortcuts,
+  shortcutHint,
   selectedTextMenuPresentation,
 } = require('../src/shortcut-manager');
 
@@ -32,6 +35,38 @@ function fakeGlobalShortcut({ rejected = [] } = {}) {
     },
   };
 }
+
+test('Copy stays free during startup, recovery, and re-registration', () => {
+  for (const copy of ['Command+C', 'Cmd+C', 'cmdorctrl+c', 'CommandOrControl+C', 'Super+C', 'Meta+C', 'C+Cmd']) {
+    assert.ok(isCopyShortcut(copy));
+    const globalShortcut = fakeGlobalShortcut();
+    const manager = createShortcutManager({ globalShortcut, onShortcut() {} });
+    manager.registerAll(copy, 'Control+X');
+    manager.repair();
+    manager.refreshAll();
+    manager.registerAll('Command+X', copy);
+    manager.repair();
+    assert.ok(!globalShortcut.registerCalls.includes(copy));
+    assert.ok(globalShortcut.isRegistered('Command+X'));
+  }
+});
+
+test('an upgrade repairs only Copy conflicts and never changes valid custom shortcuts', () => {
+  const config = { hotkey: 'Control+Shift+Space', hotkey2: 'Control+Alt+D' };
+  const custom = { hotkey: 'Command+X', hotkey2: 'Control+X' };
+  assert.deepEqual(restoreShortcuts(custom, config), { ...custom, repairedCopy: false });
+  assert.match(shortcutHint(custom.hotkey, custom.hotkey2), /Edit > Cut/);
+  assert.equal(shortcutHint('Control+X', 'Command+Shift+C'), '');
+  assert.deepEqual(restoreShortcuts({ ...custom, hotkey: 'Command+C' }, config),
+    { hotkey: config.hotkey, hotkey2: custom.hotkey2, repairedCopy: true });
+  assert.deepEqual(restoreShortcuts({ ...custom, hotkey2: 'Cmd+C' }, config),
+    { hotkey: custom.hotkey, hotkey2: '', repairedCopy: true });
+  assert.deepEqual(restoreShortcuts({ hotkey: 'Command+C', hotkey2: config.hotkey }, config),
+    { hotkey: config.hotkey, hotkey2: '', repairedCopy: true });
+  assert.equal(restoreShortcuts({ hotkey2: '' }, config).hotkey2, '');
+  assert.equal(isCopyShortcut('Control+C'), false);
+  assert.equal(isCopyShortcut('Command+Shift+C'), false);
+});
 
 test('registers both configured shortcuts and invokes the shared callback', () => {
   const globalShortcut = fakeGlobalShortcut();

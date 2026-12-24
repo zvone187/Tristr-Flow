@@ -47,25 +47,27 @@
               <span id="active-name"></span>
             </button>
           </div>
-          <p>Choose a voice for your next reading. Previews use credits.</p>
+          <p>Less expensive voices give you twice the reading time. Previews use credits.</p>
         </header>
         <div class="filters">
           <label class="search-field">
             <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
             <input id="search" type="search" aria-label="Search voices" placeholder="Search voices" autocomplete="off" />
+            <span id="result-count" role="status"></span>
           </label>
-          <div id="providers" class="segmented" role="group" aria-label="Voice provider">
+          <div id="providers" class="segmented" role="group" aria-label="Voice cost">
             <button type="button" data-val="" aria-pressed="true">All</button>
-            <button type="button" data-val="elevenlabs" aria-pressed="false">ElevenLabs</button>
-            <button type="button" data-val="fish" aria-pressed="false">Fish Audio</button>
+            <button type="button" data-val="fish" aria-pressed="false">Less expensive</button>
+            <button type="button" data-val="elevenlabs" aria-pressed="false">More expensive</button>
           </div>
         </div>
         <div class="notice" id="voiceNotice" hidden>
           <span id="voiceStatus" role="status"></span>
           <button id="retryVoices" type="button" class="outline">Retry</button>
         </div>
-        <div id="result-count" role="status">Loading voices…</div>
-        <div id="list" aria-label="Available voices" role="group"></div>
+        <div id="list" aria-label="Available voices" role="group">
+          <p class="empty" role="status">Loading voices…</p>
+        </div>
         <p id="previewStatus" class="notice" role="alert" hidden></p>
       </section>
 
@@ -95,7 +97,7 @@
               <button type="button" data-val="0.5">Natural</button>
               <button type="button" data-val="1">Robust</button>
             </div>
-            <p id="stabilityhint">Creative adds expression to ElevenLabs voices. Robust keeps them steady.</p>
+            <p id="stabilityhint">Creative adds expression to the voice. Robust keeps it steady.</p>
           </div>
         </div>
         <div class="group">
@@ -182,7 +184,7 @@
             </button>
           </div>
         </div>
-        <p class="hint">ElevenLabs and Fish Audio share this balance. Reading and voice previews both use credits.</p>
+        <p class="hint">Estimates use your selected voice. Reading and previews share one balance.</p>
         <button id="btnlogout" class="outline">Sign out</button>
       </section>
     </main>

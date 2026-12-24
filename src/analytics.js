@@ -107,6 +107,7 @@ const PROPERTY_RULES = {
   reason: oneOf(
     'busy',
     'capture-failed',
+    'paste-denied',
     'empty',
     'empty-clipboard',
     'empty-or-nocopy',
@@ -158,6 +159,7 @@ const PROPERTY_RULES = {
     'accessibility-granted',
     'shortcut',
     'ax-menu',
+    'ax-selected',
     'cmd-c',
     'launch-nudge',
     'none',

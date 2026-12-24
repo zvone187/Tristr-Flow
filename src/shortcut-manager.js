@@ -1,5 +1,31 @@
 'use strict';
 
+// Never claim Copy globally. Selection capture itself may issue this shortcut,
+// even when the user triggers a reading with the other key or the menu.
+function isCommandKey(accel, key) {
+  const parts = String(accel || '').toLowerCase().split('+').map(part => part.trim());
+  return parts.length === 2 && parts.includes(key) && parts.some(part =>
+    ['command', 'cmd', 'commandorcontrol', 'cmdorctrl', 'super', 'meta'].includes(part));
+}
+
+function isCopyShortcut(accel) {
+  return isCommandKey(accel, 'c');
+}
+
+function shortcutHint(primary, secondary) {
+  return [primary, secondary].some(accel => isCommandKey(accel, 'x'))
+    ? '⌘X reads aloud while Tristr Flow is running. Use Edit > Cut to cut text.'
+    : '';
+}
+
+function restoreShortcuts(saved, config) {
+  const primary = saved.hotkey || config.hotkey;
+  const alternate = saved.hotkey2 ?? config.hotkey2;
+  const hotkey = isCopyShortcut(primary) ? 'Control+Shift+Space' : primary;
+  const hotkey2 = isCopyShortcut(alternate) || alternate === hotkey ? '' : alternate;
+  return { hotkey, hotkey2, repairedCopy: isCopyShortcut(primary) || isCopyShortcut(alternate) };
+}
+
 function createShortcutManager({ globalShortcut, onShortcut }) {
   let primary = '';
   let secondary = '';
@@ -39,7 +65,7 @@ function createShortcutManager({ globalShortcut, onShortcut }) {
   }
 
   function tryRegister(accelerator) {
-    if (!accelerator) return false;
+    if (!accelerator || isCopyShortcut(accelerator)) return false;
     try {
       return !!globalShortcut.register(accelerator, onShortcut);
     } catch {
@@ -114,4 +140,4 @@ function selectedTextMenuPresentation({ accessibilityGranted, status }) {
   };
 }
 
-module.exports = { createShortcutManager, selectedTextMenuPresentation };
+module.exports = { createShortcutManager, selectedTextMenuPresentation, isCopyShortcut, restoreShortcuts, shortcutHint };

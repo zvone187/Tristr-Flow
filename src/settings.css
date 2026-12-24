@@ -86,20 +86,32 @@ header p { color: var(--muted); font-size: 14px; margin-top: 5px; }
 /* Voice browsing */
 #voices { display: flex; flex-direction: column; }
 .filters { display: flex; gap: 12px; align-items: stretch; }
+#providers button { padding-inline: 12px; }
 .search-field {
   display: flex; flex: 1; align-items: center; gap: 9px; color: var(--muted); min-width: 0;
+  container-type: inline-size;
   background: var(--surface); border-radius: 12px; padding-inline: 13px; border: 1px solid var(--border);
 }
 .search-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint); }
 .search-field svg { width: 17px; }
 #search { min-width: 0; width: 100%; border: 0; outline: none; color: var(--text); background: transparent; min-height: 37px; }
 #search::placeholder { color: var(--muted); }
-#result-count { color: var(--muted); font-weight: 540; font-size: 12px; margin: 18px 0 8px; }
+#result-count { white-space: nowrap; font-size: 12px; }
+@container (max-width: 226px) {
+  #result-count { position: absolute; clip-path: inset(50%); }
+}
 #list {
-  min-height: 138px; overflow: auto; scrollbar-width: thin;
+  min-height: 138px; overflow: auto; scrollbar-width: thin; margin-top: 16px;
   scrollbar-color: color-mix(in srgb, var(--muted) 32%, transparent) transparent;
   padding-block: 1px; scroll-padding-block: 4px;
 }
+.voice-group {
+  display: flex; align-items: center; gap: 10px;
+  color: var(--muted); font-size: 13px; font-weight: 620; letter-spacing: 0;
+  margin: 19px 2px 9px;
+}
+.voice-group:first-child { margin-top: 0; color: var(--accent-ink); }
+.voice-group::after { content: ''; height: 1px; background: var(--border); flex: 1; }
 .empty { text-align: center; padding: 28px 10px; font-size: 14px; color: var(--muted); }
 .notice {
   display: flex; align-items: center; gap: 10px; justify-content: space-between;
@@ -134,7 +146,7 @@ header p { color: var(--muted); font-size: 14px; margin-top: 5px; }
 .meta span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vname { font-weight: 630; font-size: 15px; letter-spacing: -.02em; }
 .vdesc { font-size: 12.5px; margin-top: 1px; color: var(--muted); }
-.provider-name { font-size: 12px; color: var(--muted); }
+.voice-price { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .indicator { order: 4; width: 17px; height: 17px; border-radius: 50%; display: grid; place-content: center; border: 1px solid var(--border); }
 .selected .indicator { background: var(--accent); border: 1px solid transparent; }
 .selected .indicator::before {
@@ -229,7 +241,7 @@ kbd.recording { color: var(--accent-ink); background: var(--tint); }
   header p { font-size: 13px; }
   .meta { display: flex; flex-wrap: wrap; gap: 1px 6px; align-items: baseline; }
   .vname { max-width: 100%; font-size: 14px; }
-  .provider-name { font-size: 11px; }
+  .voice-price { font-size: 11px; }
   .initial { width: 29px; height: 29px; font-size: 19px; }
   .choose { padding: 10px 0 10px 9px; gap: 8px; }
   .vdesc { font-size: 12px; flex-basis: 100%; max-width: 100%; }
@@ -238,7 +250,8 @@ kbd.recording { color: var(--accent-ink); background: var(--tint); }
   .selected .indicator { display: grid; }
   .preview { font-size: 0; padding: 0; min-width: 32px; width: 32px; gap: 0; }
   #current { max-width: 39%; }
-  #result-count { margin-top: 10px; }
+  #list { margin-top: 10px; }
+  #providers button { padding-inline: 7px; }
   .account-card { padding: 0; }
   .account-content { padding: 17px; }
   #minutes { font-size: 28px; }
@@ -249,8 +262,9 @@ kbd.recording { color: var(--accent-ink); background: var(--tint); }
   .vname { width: 100%; }
   .initial { display: none; }
   .meta { display: contents; }
-  .vdesc { grid-column: 1; grid-row: 2; }
-  .provider-name { grid-row: 1; grid-column: 2; }
+  .vdesc { grid-column: 1 / -1; grid-row: 2; }
+  .selected .vdesc { padding-right: 22px; }
+  .voice-price { grid-row: 1; grid-column: 2; }
   .indicator { grid-area: 2 / 2; justify-self: end; }
   .setting .segmented button { padding-inline: 5px; }
   .setting label { flex-basis: 100%; }

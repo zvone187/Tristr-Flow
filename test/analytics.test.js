@@ -7,6 +7,11 @@ const path = require('node:path');
 
 const { ALLOWED_EVENTS, createAnalytics, safeProperties } = require('../src/analytics');
 
+test('selection diagnostics keep only known methods and reasons without any selection content', () => {
+  const diagnostic = { source: 'ax-selected', reason: 'paste-denied' };
+  assert.deepEqual(safeProperties({ ...diagnostic, text: 'private', html: '<b>private</b>' }), diagnostic);
+});
+
 test('defines a complete product journey event catalog', () => {
   const expected = [
     'account_action_completed',

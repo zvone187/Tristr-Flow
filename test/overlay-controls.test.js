@@ -144,3 +144,30 @@ test('More voices specifically requests the voice library when opening Preferenc
   get('voicemore').click();
   assert.deepEqual(panels, [undefined, 'voices']);
 });
+
+test('picker navigation skips headings and uses the same price labels in both windows', () => {
+  const window = {};
+  const document = { createElement: element };
+  vm.runInNewContext(labels, { window, document });
+  const items = [];
+  const list = {
+    appendChild(row) { row.parentElement = list; items.push(row); },
+    querySelectorAll(selector) {
+      assert.equal(selector, ':scope > [data-id]');
+      return items.filter(row => row.dataset.id);
+    },
+  };
+  const voices = [{ voice_id: 'fish:ava', recommended: true }, { voice_id: 'other' }];
+  window.appendVoiceRows(list, voices, element, 'h3');
+  assert.deepEqual(items.map(item => item.dataset.id || item.textContent), ['Recommended', 'fish:ava', 'More voices', 'other']);
+  const [, first, , last] = items;
+  assert.equal(window.voiceRowForKey(first, 'ArrowDown'), last);
+  assert.equal(window.voiceRowForKey(last, 'ArrowUp'), first);
+  assert.equal(window.voiceRowForKey(first, 'End'), last);
+  assert.equal(window.voiceRowForKey(last, 'Home'), first);
+  assert.equal(window.voiceRowForKey(first, 'ArrowUp'), null);
+  assert.equal(window.voiceRowForKey(last, 'ArrowDown'), null);
+  assert.equal(window.voiceRowForKey(first, 'Enter'), undefined);
+  assert.equal(window.voicePriceLabel(first.dataset.id), 'Less expensive');
+  assert.equal(window.voicePriceLabel(last.dataset.id), 'More expensive');
+});

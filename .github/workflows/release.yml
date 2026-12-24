@@ -21,6 +21,13 @@ permissions:
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   MAC_DEVELOPER_TEAM_ID: RM6AG38FWP
+  # Match the designated requirement of v0.1.11 so existing Accessibility grants
+  # and signed updates recognize this app across certificate renewals.
+  MAC_UPDATE_REQUIREMENT: >-
+    identifier "ai.pazi.tristrflow" and anchor apple generic
+    and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */
+    and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */
+    and certificate leaf[subject.OU] = RM6AG38FWP
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -126,7 +133,8 @@ jobs:
             local team_id
             lipo "$1/Contents/MacOS/Tristr Flow" -verify_arch arm64
             lipo "$1/Contents/Resources/bin/mediactl" -verify_arch arm64
-            codesign --verify --deep --strict --verbose=2 "$1"
+            test "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" = ai.pazi.tristrflow
+            codesign --verify --deep --strict --verbose=2 -R="$MAC_UPDATE_REQUIREMENT" "$1"
             team_id="$(codesign --display --verbose=4 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
             test "$team_id" = "$MAC_DEVELOPER_TEAM_ID"
             spctl --assess --type execute --verbose=4 "$1"

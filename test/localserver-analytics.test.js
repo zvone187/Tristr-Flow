@@ -137,7 +137,8 @@ test('a provider billing error shows a fallback provider in the extension and ke
   const response = await read('selection');
   const line = await response.json();
   assert.equal(line.type, 'error');
-  assert.match(line.message, /Fish Audio is temporarily unavailable.*ElevenLabs/);
+  assert.match(line.message, /Less expensive voices are temporarily unavailable.*more expensive/);
+  assert.doesNotMatch(line.message, /Fish Audio|ElevenLabs/);
   assert.doesNotMatch(line.message, /credit|upgrade|402/i);
   assert.deepEqual(invalidated, []);
 });

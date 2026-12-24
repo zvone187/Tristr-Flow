@@ -111,6 +111,25 @@ test('production releases require Developer ID signing and Apple notarization', 
   assert.match(workflow, /xcrun stapler validate/);
 });
 
+test('every release bundle must satisfy the signed v0.1.11 update identity', () => {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+  const { env, jobs } = require('js-yaml').load(workflow);
+  assert.equal(require('../package.json').build.appId, 'ai.pazi.tristrflow');
+  assert.equal(env.MAC_UPDATE_REQUIREMENT, [
+    'identifier "ai.pazi.tristrflow" and anchor apple generic',
+    'and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */',
+    'and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */',
+    'and certificate leaf[subject.OU] = RM6AG38FWP',
+  ].join(' '));
+  const checks = jobs.release.steps.find(step => step.name.startsWith('Verify Developer ID')).run;
+  const gate = checks.match(/verify_bundle\(\) \{([\s\S]*?)\n\}/)[1];
+  assert.ok(gate.includes('test "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" = ai.pazi.tristrflow'));
+  assert.ok(gate.includes('codesign --verify --deep --strict --verbose=2 -R="$MAC_UPDATE_REQUIREMENT" "$1"'));
+  for (const app of ['$app_path', '$mount_dir/Tristr Flow.app', '$zip_dir/Tristr Flow.app']) {
+    assert.ok(checks.includes(`verify_bundle "${app}"`), `Missing update identity check for ${app}`);
+  }
+});
+
 test('the release verifies the updater ZIP and publishes its metadata and blockmaps', () => {
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
   const metadataStep = workflow.indexOf('- name: Verify macOS update metadata');

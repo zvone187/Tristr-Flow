@@ -29,6 +29,7 @@ let recordingWhich = 0;
 let voices = [];
 let provider = '';
 let selectedId;
+let latestBalance;
 let preview;
 let focusedRow;
 
@@ -98,7 +99,7 @@ async function doPreview(voice, button) {
   button.textContent = 'Stop';
   button.ariaLabel = 'Stop preview of ' + request.name;
   button.dataset.state = 'loading';
-  const failed = 'Could not play this voice. Try another voice or provider.';
+  const failed = 'Could not play this preview. Try another voice.';
   function finish(error) {
     if (preview !== request) return;
     stopPreview();
@@ -133,6 +134,7 @@ function showSelection(voiceId, name) {
   $('active-name').textContent = label.compact;
   $('current').hidden = !name;
   $('current').title = 'Show selected voice · ' + label.full;
+  if (latestBalance) displayBalance(latestBalance);
   for (const row of listEl.children) {
     if (!row.dataset.id) continue;
     const active = row.dataset.id === selectedId;
@@ -173,12 +175,11 @@ function addLabel(parent, tag, className, value) {
 function voiceRow(voice) {
   const row = document.createElement('div');
   row.className = 'voice';
-  row.dataset.id = voice.voice_id;
   const { name, description: subtitle, full } = window.voiceLabel(voice.name);
-  const providerName = voice.provider === 'fish' ? 'Fish Audio' : 'ElevenLabs';
+  const price = window.voicePriceLabel(voice.voice_id);
   const choose = document.createElement('button');
   choose.className = 'choose';
-  choose.ariaLabel = 'Select ' + full + ', ' + providerName;
+  choose.ariaLabel = 'Select ' + full + ', ' + price;
   choose.title = [subtitle, voice.description].filter(Boolean).join(' · ');
   const initials = addLabel(choose, 'span', 'initial', Array.from(name.trim())[0]?.toUpperCase() || '♪');
   const hash = Array.from(voice.voice_id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
@@ -186,7 +187,7 @@ function voiceRow(voice) {
   const meta = addLabel(choose, 'span', 'meta', '');
   addLabel(meta, 'span', 'vname', name);
   if (subtitle || voice.description) addLabel(meta, 'span', 'vdesc', subtitle || voice.description);
-  addLabel(choose, 'span', 'provider-name', providerName);
+  addLabel(choose, 'span', 'voice-price', price);
   addLabel(choose, 'span', 'indicator', '');
   const button = document.createElement('button');
   button.className = 'preview';
@@ -202,13 +203,10 @@ function voiceRow(voice) {
   row.addEventListener('click', () => selectVoice(voice));
   row.addEventListener('focusin', () => setTabRow(row));
   row.addEventListener('keydown', event => {
-    const next = {
-      ArrowUp: row.previousElementSibling, ArrowDown: row.nextElementSibling,
-      Home: listEl.firstElementChild, End: listEl.lastElementChild,
-    };
-    if (!Object.hasOwn(next, event.key)) return;
+    const next = window.voiceRowForKey(row, event.key);
+    if (next === undefined) return;
     event.preventDefault();
-    focusRow(next[event.key], event.target === button ? 1 : 0);
+    focusRow(next, event.target === button ? 1 : 0);
   });
   const selected = voice.voice_id === selectedId;
   choose.ariaPressed = String(selected);
@@ -226,7 +224,8 @@ function render() {
     if (provider && voice.provider !== provider) return false;
     if (!filter) return true;
     const source = voice.provider === 'fish' ? 'fish audio fish' : 'elevenlabs eleven 11l';
-    return [voice.name, voice.description || '', source].some(s => s.toLowerCase().includes(filter));
+    return [voice.name, voice.description || '', source, window.voicePriceLabel(voice.voice_id)]
+      .some(s => s.toLowerCase().includes(filter));
   });
   setTabRow(null);
   listEl.innerHTML = '';
@@ -235,11 +234,11 @@ function render() {
   if (!shown.length) {
     const message = retryVoicesEl.disabled ? 'Loading voices…'
       : !voices.length ? 'No voices available. Try again when you’re connected.'
-      : 'No matches. Try a different name or provider.';
+      : 'No matches. Try a different name or price filter.';
     addLabel(listEl, 'p', 'empty', message);
     return;
   }
-  for (const voice of shown) listEl.appendChild(voiceRow(voice));
+  window.appendVoiceRows(listEl, shown, voiceRow, 'h2');
 }
 
 $('current').addEventListener('click', () => {
@@ -249,7 +248,7 @@ $('current').addEventListener('click', () => {
   render();
   if (focusedRow?.dataset.id === selectedId) focusRow(focusedRow);
   else {
-    previewStatusEl.textContent = 'Your selected voice is unavailable. Try another voice or provider.';
+    previewStatusEl.textContent = 'Your selected voice is unavailable. Try another voice.';
     previewStatusEl.hidden = false;
   }
 });
@@ -261,11 +260,8 @@ async function loadVoices() {
   voices = await window.prefs.listVoices().catch(() => []);
   retryVoicesEl.disabled = false;
   voiceNoticeEl.hidden = voices.some(voice => voice.provider === 'fish');
-  voiceStatusEl.textContent = voices.length ? 'Could not load Fish Audio voices.' : 'Could not load voices.';
+  voiceStatusEl.textContent = voices.length ? 'Could not load less expensive voices.' : 'Could not load voices.';
   render();
-  if (focusedRow && focusedRow.dataset.id === selectedId && listEl.scrollHeight > listEl.clientHeight) {
-    focusedRow.scrollIntoView({ block: 'nearest', container: 'nearest' });
-  }
 }
 retryVoicesEl.addEventListener('click', loadVoices);
 
@@ -280,7 +276,7 @@ searchEl.addEventListener('input', () => {
 searchEl.addEventListener('keydown', event => {
   if (event.key === 'ArrowDown') {
     event.preventDefault();
-    focusRow(listEl.firstElementChild);
+    focusRow(listEl.querySelector('.voice'));
   }
 });
 
@@ -298,6 +294,7 @@ async function loadSettings() {
   const cfg = await window.prefs.get();
   showSelection(cfg.voiceId, cfg.voiceName);
   renderCombos(cfg.hotkey, cfg.hotkey2);
+  if (cfg.shortcutHint && !recordingWhich) scHintEl.textContent = cfg.shortcutHint;
   buttons(themeEl, cfg.theme || 'system');
   buttons(overlayModeEl, cfg.overlayMode === 'menubar' ? 'menubar' : 'floating');
   buttons(stabilityEl, cfg.stability);
@@ -366,7 +363,7 @@ document.querySelectorAll('.clr').forEach((b) =>
     cancelRecording();
     const res = await window.prefs.setHotkey(2, '');
     renderCombos(res.hotkey, res.hotkey2);
-    scHintEl.textContent = 'Removed.';
+    scHintEl.textContent = res.shortcutHint || 'Removed.';
   })
 );
 
@@ -404,7 +401,7 @@ document.addEventListener('keydown', async (e) => {
     stopRecording();
     const res = await window.prefs.setHotkey(which, mods.concat(key).join('+'));
     renderCombos(res.hotkey, res.hotkey2);
-    scHintEl.textContent = res.ok ? 'Saved ✓' : (res.error || 'Could not set that shortcut.');
+    scHintEl.textContent = res.ok ? (res.shortcutHint || 'Saved ✓') : (res.error || 'Could not set that shortcut.');
     return;
   }
   if (e.metaKey && e.key.toLowerCase() === 'f') {
@@ -432,7 +429,11 @@ window.addEventListener('blur', cancelRecording);
 let accountRevision = 0;
 
 function displayBalance(account) {
-  const { charactersLeft: left, minutesLeft, charactersPerPeriod: allowance } = account;
+  latestBalance = account;
+  const { charactersLeft, charactersPerPeriod: allowance } = account;
+  const lessExpensive = selectedId?.startsWith('fish:');
+  const left = lessExpensive ? account.lessExpensiveCharactersLeft ?? charactersLeft : charactersLeft;
+  const minutesLeft = lessExpensive ? account.lessExpensiveMinutesLeft ?? account.minutesLeft : account.minutesLeft;
   const plan = account.plan ? account.plan[0].toUpperCase() + account.plan.slice(1) : '';
   const count = left == null ? '' : `${left.toLocaleString()} ${left === 1 ? 'character' : 'characters'} left`;
   let time = '';
@@ -448,11 +449,12 @@ function displayBalance(account) {
   $('minutes').textContent = time || (count ? '' : 'Balance unavailable');
   $('characters').textContent = count;
   const meter = $('credit-meter');
+  // The estimate changes with the voice. The share of the plan left does not.
   // An older period may carry more credits than the current plan offers.
-  meter.hidden = !(allowance > 0 && left >= 0 && left != null && left <= allowance);
+  meter.hidden = !(allowance > 0 && charactersLeft >= 0 && charactersLeft != null && charactersLeft <= allowance);
   if (!meter.hidden) {
     meter.max = allowance;
-    meter.value = left;
+    meter.value = charactersLeft;
   }
   const reset = new Date(account.creditsRenewAt);
   $('renewal').textContent = account.creditsRenewAt && Number.isFinite(reset.getTime())

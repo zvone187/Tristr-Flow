@@ -36,6 +36,13 @@ function setup(overrides = {}, Audio) {
   const voice = get('voice');
   voice.options = [];
   voice.appendChild = option => {
+    if (option.label) {
+      option.appendChild = child => {
+        child.group = option.label;
+        voice.appendChild(child);
+      };
+      return;
+    }
     if (option.selected || !voice.options.length) voice.selectedIndex = voice.options.length;
     voice.options.push(option);
   };
@@ -196,7 +203,24 @@ test('reopening setup restores the signed-in account without reentering a passwo
   assert.equal(get('who').textContent, 'saved@example.test');
 });
 
-test('setup labels both providers and keeps the selected voice across a Fish Audio retry', async () => {
+test('setup puts recommendations ahead of the remaining voices and keeps the saved selection', async () => {
+  const { get } = setup({
+    account: async () => ({ mode: 'service' }),
+    get: async () => ({ voiceId: 'original', voiceName: 'Original' }),
+    curatedVoices: async () => [
+      { voice_id: 'hope', name: 'Hope · Your Conversational Bestie', recommended: true },
+      { voice_id: 'fish:tristr-narrator', name: 'Narrator', recommended: true },
+      { voice_id: 'original', name: 'Original' },
+    ],
+  });
+  await tick();
+  const voice = get('voice');
+  assert.deepEqual(voice.options.map(v => v.group), ['Recommended', 'Recommended', 'More voices']);
+  assert.equal(voice.selectedOptions[0].value, 'original');
+  assert.equal(voice.options[1].textContent, 'Narrator · Less expensive');
+});
+
+test('setup shows price tiers and preserves the selected voice across a retry', async () => {
   const fish = { voice_id: 'fish:first', name: 'Taylor', provider: 'fish' };
   const eleven = { voice_id: 'el', name: 'Taylor', provider: 'elevenlabs' };
   let attempts = 0;
@@ -216,7 +240,7 @@ test('setup labels both providers and keeps the selected voice across a Fish Aud
   await get('retryVoices').emit('click');
   assert.equal(get('voiceNotice').hidden, true);
   assert.equal(voice.selectedOptions[0].value, eleven.voice_id);
-  assert.deepEqual(voice.options.map(v => v.textContent), ['ElevenLabs · Taylor', 'Fish Audio · Taylor']);
+  assert.deepEqual(voice.options.map(v => v.textContent), ['Taylor · More expensive', 'Taylor · Less expensive']);
   voice.selectedIndex = 1;
   await voice.emit('change');
   assert.deepEqual(choices, [['el', 'Taylor'], ['fish:first', 'Taylor']]);

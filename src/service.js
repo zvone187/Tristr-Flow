@@ -97,8 +97,8 @@ async function listServiceVoices({ baseUrl, token }) {
 // responses can invalidate the session or tell the customer to add credits.
 function providerUnavailable(voiceId) {
   const message = voiceId?.startsWith('fish:')
-    ? 'Fish Audio is temporarily unavailable. Try an ElevenLabs voice or retry later.'
-    : 'ElevenLabs is temporarily unavailable. Try a Fish Audio voice or retry later.';
+    ? 'Less expensive voices are temporarily unavailable. Try again later or choose a more expensive voice.'
+    : 'More expensive voices are temporarily unavailable. Try again later or choose a less expensive voice.';
   return Object.assign(new Error(message), { code: 'PROVIDER_UNAVAILABLE' });
 }
 
@@ -109,7 +109,7 @@ function ttsHttpError(status, body, voiceId) {
   try { message = JSON.parse(body).error; } catch { /* non-JSON response */ }
   if (message === 'no_text') return httpError(status, 'Nothing to read.');
   if (message === 'fish_voice_not_available' || message === 'invalid_fish_voice') {
-    return httpError(status, 'This Fish Audio voice is unavailable. Choose another voice in Preferences.');
+    return httpError(status, 'This voice is unavailable. Choose another voice in Preferences.');
   }
   if (message === 'fish_unavailable' || message === 'fish_unconfigured' || message === 'service_misconfigured') {
     return providerUnavailable(voiceId);
@@ -120,7 +120,7 @@ function ttsHttpError(status, body, voiceId) {
 function previewError(error) {
   if (error.status === 402) return 'Not enough credits for a preview. Choose “Upgrade or manage plan” in Preferences.';
   if (error.code === 'PROVIDER_UNAVAILABLE') return error.message;
-  return 'Could not play this voice. Try another voice or provider.';
+  return 'Could not play this voice. Try a different one.';
 }
 
 // The backend owns speech synthesis, segmentation and billing. Each read ends

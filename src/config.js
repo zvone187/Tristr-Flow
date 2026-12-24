@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { CURATED } = require('./voices');
 
 const DEFAULT_SERVICE_BASE_URL = 'https://tristr-flow-5iy7.onrender.com';
 
@@ -50,8 +51,8 @@ function loadConfig({ packaged = false } = {}) {
 
   return {
     serviceBaseUrl: merged.SPEAK_SERVICE_URL || DEFAULT_SERVICE_BASE_URL,
-    voiceId: merged.SPEAK_VOICE_ID || 'zGjIP4SZlMnY9m93k97r',
-    voiceName: merged.SPEAK_VOICE_NAME || 'Hope — Clear, Relatable & Charismatic',
+    voiceId: merged.SPEAK_VOICE_ID || CURATED[0].voice_id,
+    voiceName: merged.SPEAK_VOICE_NAME || CURATED[0].name,
     speed: parseFloat(merged.SPEAK_SPEED || '1.0'),
     // v3's only effective knob: 0.0 Creative / 0.5 Natural / 1.0 Robust.
     // Higher = steadier (fixes "sounds weird"); lower = more expressive.

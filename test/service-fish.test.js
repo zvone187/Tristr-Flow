@@ -61,8 +61,8 @@ test('collects streamed backend audio for account-backed previews', async () => 
 
 test('provider failures recommend the other provider without prompting the customer to buy credits', async () => {
   for (const [voiceId, provider, name, alternative] of [
-    ['fish:v1', 'fish', 'Fish Audio', 'ElevenLabs'],
-    ['el', 'elevenlabs', 'ElevenLabs', 'Fish Audio'],
+    ['fish:v1', 'fish', 'Less expensive', 'more expensive'],
+    ['el', 'elevenlabs', 'More expensive', 'less expensive'],
   ]) {
     await withServer((_req, res) => {
       res.setHeader('content-type', 'application/x-ndjson');
@@ -72,7 +72,7 @@ test('provider failures recommend the other provider without prompting the custo
       await assert.rejects(serviceSynthesize(request), error => {
         assert.equal(error.code, 'PROVIDER_UNAVAILABLE');
         assert.equal(error.status, undefined);
-        assert.match(error.message, new RegExp(name + ' is temporarily unavailable.*' + alternative));
+        assert.match(error.message, new RegExp(name + ' voices are temporarily unavailable.*' + alternative));
         assert.equal(previewError(error), error.message);
         assert.doesNotMatch(error.message, /credit|upgrade|402/i);
         return true;
@@ -88,7 +88,7 @@ test('the original service format without a provider field also identifies a pro
   }, async (baseUrl) => {
     await assert.rejects(
       serviceSynthesize({ baseUrl, token: 'account-token', voiceId: 'fish:v1', text: 'Preview' }),
-      /Fish Audio is temporarily unavailable.*ElevenLabs/
+      /Less expensive voices are temporarily unavailable.*more expensive/
     );
   });
 });
@@ -130,7 +130,7 @@ test('a removed Fish voice prompts the reader to choose another voice', async ()
   }, async baseUrl => {
     await assert.rejects(
       serviceSynthesize({ baseUrl, token: 'tfdesk_test', voiceId: 'fish:removed', text: 'Preview' }),
-      { status: 400, message: /Fish Audio.*choose another voice/i }
+      { status: 400, message: /This voice.*choose another voice/i }
     );
   });
 });

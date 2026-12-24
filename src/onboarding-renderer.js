@@ -194,6 +194,7 @@ async function loadStep2Data() {
     openAtLoginEl.disabled = false;
   }
   if (cfg.hotkey) comboEl.textContent = accelToSymbols(cfg.hotkey);
+  if (cfg.shortcutHint) scHintEl.textContent = cfg.shortcutHint;
   if (cfg.voiceId) {
     voiceEl.innerHTML = '';
     addVoice(cfg.voiceId, cfg.voiceName || cfg.voiceId, true);
@@ -201,16 +202,15 @@ async function loadStep2Data() {
   await loadVoices();
 }
 
-function addVoice(id, name, selected) {
+function addVoice(id, name, selected, group = voiceEl) {
   const option = document.createElement('option');
   option.value = id;
   option.dataset.name = name;
-  const provider = id.startsWith('fish:') ? 'Fish Audio' : 'ElevenLabs';
   const label = window.voiceLabel(name);
-  option.textContent = provider + ' · ' + label.compact;
+  option.textContent = label.compact + ' · ' + window.voicePriceLabel(id);
   option.title = label.full;
   option.selected = selected;
-  voiceEl.appendChild(option);
+  group.appendChild(option);
 }
 
 async function loadVoices() {
@@ -220,14 +220,26 @@ async function loadVoices() {
   const voices = await window.onb.curatedVoices().catch(() => []);
   retryVoicesEl.disabled = false;
   $('voiceNotice').hidden = voices.some(voice => voice.provider === 'fish');
-  $('voiceStatus').textContent = voices.length ? 'Could not load Fish Audio voices.' : 'Could not load voices.';
+  $('voiceStatus').textContent = voices.length ? 'Could not load less expensive voices.' : 'Could not load voices.';
   if (!voices.length) return;
   const current = voiceEl.selectedOptions[0];
   voiceEl.innerHTML = '';
   if (current?.dataset.name && !voices.some(v => v.voice_id === current.value)) {
     addVoice(current.value, current.dataset.name, true);
   }
-  for (const voice of voices) addVoice(voice.voice_id, voice.name, voice.voice_id === current?.value);
+  let group = voiceEl;
+  for (const voice of voices) {
+    if (voice.recommended && group === voiceEl) {
+      group = document.createElement('optgroup');
+      group.label = 'Recommended';
+      voiceEl.appendChild(group);
+    } else if (!voice.recommended && group.label === 'Recommended') {
+      group = document.createElement('optgroup');
+      group.label = 'More voices';
+      voiceEl.appendChild(group);
+    }
+    addVoice(voice.voice_id, voice.name, voice.voice_id === current?.value, group);
+  }
   voiceEl.disabled = false;
   btnPreview.disabled = false;
 }
@@ -311,7 +323,7 @@ document.addEventListener('keydown', async (e) => {
   comboEl.classList.remove('recording');
   const res = await window.onb.setHotkey(1, mods.concat(key).join('+'));
   comboEl.textContent = accelToSymbols(res.hotkey);
-  scHintEl.textContent = res.ok ? 'Saved. ' + DEFAULT_SC_HINT : (res.error || 'That combo is unavailable.');
+  scHintEl.textContent = res.ok ? (res.shortcutHint || 'Saved. ' + DEFAULT_SC_HINT) : (res.error || 'That combo is unavailable.');
 }, true);
 
 if (openAtLoginEl) {

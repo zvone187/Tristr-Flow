@@ -46,6 +46,7 @@ function openPreferences(account, { api = {}, Audio } = {}) {
   window.prefs = {
     onPanel() { return () => {}; },
     get: async () => ({ speed: 1 }),
+    track() {},
     listVoices: () => new Promise(() => {}),
     account,
     onAccountChanged(callback) { signalChange = callback; return () => {}; },
@@ -106,7 +107,7 @@ test('a late account refresh cannot overwrite a newer backend balance', async ()
   assert.match(prefs.get('acctinfo').textContent, /0 min left/);
 });
 
-test('preferences let readers retry Fish Audio, filter by provider and select either voice', async () => {
+test('preferences let readers retry lower cost voices, filter by cost and select either voice', async () => {
   const eleven = { voice_id: 'el', provider: 'elevenlabs', name: 'Sarah' };
   const fish = { voice_id: 'fish:sample', provider: 'fish', name: 'River' };
   const selections = [];
@@ -121,7 +122,7 @@ test('preferences let readers retry Fish Audio, filter by provider and select ei
   const list = prefs.get('list');
   const [, fishFilter, elevenFilter] = prefs.get('providers').querySelectorAll('button');
   assert.equal(prefs.get('voiceNotice').hidden, false);
-  assert.match(prefs.get('voiceStatus').textContent, /Fish Audio/);
+  assert.match(prefs.get('voiceStatus').textContent, /less expensive/);
   assert.equal(list.children[0].dataset.id, 'el');
   fishFilter.dispatchEvent(new Event('click'));
   assert.equal(fishFilter.ariaPressed, 'true');
@@ -139,6 +140,38 @@ test('preferences let readers retry Fish Audio, filter by provider and select ei
   assert.deepEqual(selections, [['fish:sample', 'River'], ['el', 'Sarah']]);
 });
 
+test('the library groups recommendations once and filters by price without changing voice IDs', async () => {
+  const voices = [
+    { voice_id: 'hope', name: 'Hope · Your Conversational Bestie', provider: 'elevenlabs', recommended: true },
+    { voice_id: 'fish:ava', name: 'Ava', provider: 'fish', recommended: true },
+    { voice_id: 'male', name: 'Frank', provider: 'elevenlabs', recommended: true },
+    { voice_id: 'fish:male', name: 'Adrian', provider: 'fish', recommended: true },
+    { voice_id: 'other', name: 'Sarah', provider: 'elevenlabs' },
+    { voice_id: 'fish:other', name: 'Eva', provider: 'fish' },
+  ];
+  const prefs = openPreferences(async () => ({ signedIn: true }), { api: { listVoices: async () => voices } });
+  await tick();
+  const rows = () => prefs.get('list').children;
+  const order = () => rows().map(row => row.dataset.id || row.textContent);
+  assert.deepEqual(order(), ['Recommended', 'hope', 'fish:ava', 'male', 'fish:male', 'More voices', 'other', 'fish:other']);
+  assert.equal(rows()[1].children[0].ariaLabel, 'Select Hope · Your Conversational Bestie, More expensive');
+  assert.equal(rows()[2].children[0].ariaLabel, 'Select Ava, Less expensive');
+  assert.doesNotMatch(html, /Fish Audio|ElevenLabs(?!")/i);
+  const [all, less, more] = prefs.get('providers').querySelectorAll('button');
+  less.dispatchEvent(new Event('click'));
+  assert.deepEqual(order(), ['Recommended', 'fish:ava', 'fish:male', 'More voices', 'fish:other']);
+  more.dispatchEvent(new Event('click'));
+  assert.deepEqual(order(), ['Recommended', 'hope', 'male', 'More voices', 'other']);
+  all.dispatchEvent(new Event('click'));
+  const search = prefs.get('search');
+  search.value = 'ava';
+  search.dispatchEvent(new Event('input'));
+  assert.deepEqual(order(), ['Recommended', 'fish:ava']);
+  search.value = 'Sarah';
+  search.dispatchEvent(new Event('input'));
+  assert.deepEqual(order(), ['other']);
+});
+
 test('an exhausted preview directs the user to the account controls', async () => {
   const prefs = openPreferences(async () => ({ signedIn: true, creditsDollars: '0.00' }), {
     api: {
@@ -151,6 +184,41 @@ test('an exhausted preview directs the user to the account controls', async () =
   await tick();
   assert.equal(prefs.get('previewStatus').hidden, false);
   assert.match(prefs.get('previewStatus').textContent, /not enough credits.*upgrade or manage plan/i);
+});
+
+test('changing voice tiers changes the reading estimate without changing the credit meter', async () => {
+  const account = {
+    plan: 'free', charactersLeft: 2200, charactersPerPeriod: 4685, minutesLeft: 2,
+    lessExpensiveCharactersLeft: 4401, lessExpensiveMinutesLeft: 5,
+  };
+  const voices = [
+    { voice_id: 'hope', name: 'Hope', provider: 'elevenlabs' },
+    { voice_id: 'fish:ava', name: 'Ava', provider: 'fish' },
+  ];
+  const prefs = openPreferences(async () => account, {
+    api: {
+      get: async () => ({ voiceId: 'fish:ava', voiceName: 'Ava', speed: 1 }),
+      listVoices: async () => voices,
+      setVoice() {},
+    },
+  });
+  await tick();
+  assert.equal(prefs.get('sidetime').textContent, 'About 5 min left');
+  assert.equal(prefs.get('characters').textContent, (4401).toLocaleString() + ' characters left');
+  const meter = prefs.get('credit-meter');
+  assert.equal(meter.value, 2200);
+  prefs.get('list').children[0].dispatchEvent(new Event('click'));
+  assert.equal(prefs.get('minutes').textContent, 'About 2 min left');
+  assert.equal(prefs.get('characters').textContent, (2200).toLocaleString() + ' characters left');
+  assert.equal(meter.value, 2200);
+  prefs.get('list').children[1].dispatchEvent(new Event('click'));
+  account.lessExpensiveCharactersLeft = 0;
+  account.lessExpensiveMinutesLeft = 0;
+  account.charactersLeft = 0;
+  account.minutesLeft = 0;
+  prefs.balanceChanged();
+  await tick();
+  assert.equal(prefs.get('sidetime').textContent, '0 min left');
 });
 
 test('leaving Preferences stops playback and discards late voice previews', async () => {
@@ -224,9 +292,10 @@ test('filtering discards a pending preview and keeps the selected voice unambigu
     },
   });
   await tick();
-  assert.equal(prefs.get('active-name').textContent, 'Hope · Clear');
-  prefs.get('list').children[1].dispatchEvent(new Event('click'));
   assert.equal(prefs.get('active-name').textContent, 'Hope · Conversational');
+  const otherHope = prefs.get('list').children.find(row => row.dataset.id === 'zGjIP4SZlMnY9m93k97r');
+  otherHope.dispatchEvent(new Event('click'));
+  assert.equal(prefs.get('active-name').textContent, 'Hope · Clear');
   const button = prefs.preview();
   button.dispatchEvent(new Event('click'));
   assert.equal(button.dataset.state, 'loading');

@@ -549,7 +549,7 @@ async function openVoicePanel(keyboard) {
     if (voices.some(voice => voice.provider === 'fish')) voicesCache = voices;
     renderVoices(voices, curId);
     const selected = voiceListEl.querySelector('.sel .vmeta') || voiceListEl.querySelector('.vmeta');
-    selected?.scrollIntoView({ block: 'center' });
+    voiceListEl.scrollTop = 0;
     if (keyboard && document.activeElement === voiceEl) (selected || voiceMoreBtn).focus();
   } catch {
     if (request === voiceRequest) voiceListEl.textContent = 'Could not load voices.';
@@ -563,7 +563,7 @@ function renderVoices(voices, currentId) {
     voiceListEl.textContent = 'No voices available. Check Preferences.';
     return;
   }
-  for (const v of voices) {
+  window.appendVoiceRows(voiceListEl, voices, v => {
     const row = template.content.firstElementChild.cloneNode(true);
     const selected = v.voice_id === currentId;
     row.classList.toggle('sel', selected);
@@ -573,15 +573,15 @@ function renderVoices(voices, currentId) {
     meta.title = [label, v.description].filter(Boolean).join(' · ');
     row.querySelector('.vtitle').textContent = name;
     row.querySelector('.vdesc').textContent = description || v.description || '';
-    const provider = v.provider === 'fish' ? 'Fish Audio' : 'ElevenLabs';
-    row.querySelector('.vprov').textContent = v.tag === 'custom' ? provider + ' · Yours' : provider;
+    const price = window.voicePriceLabel(v.voice_id);
+    row.querySelector('.voice-price').textContent = v.tag === 'custom' ? price + ' · Yours' : price;
     const play = row.querySelector('.vplay');
     play.dataset.voice = label;
     setPreviewState(play, 'idle');
     play.addEventListener('click', (e) => { e.stopPropagation(); previewVoice(v.voice_id, play); });
     row.addEventListener('click', () => selectVoice(v.voice_id, v.name));
-    voiceListEl.appendChild(row);
-  }
+    return row;
+  }, 'h3');
 }
 function showVoicePreviewError(message) {
   stopVoicePreview();
@@ -644,12 +644,7 @@ voiceMoreBtn.addEventListener('click', () => {
 voicePanel.addEventListener('keydown', (event) => {
   const row = event.target.closest('.vrow');
   if (!row) return;
-  const next = {
-    ArrowDown: row.nextElementSibling,
-    ArrowUp: row.previousElementSibling,
-    Home: voiceListEl.firstElementChild,
-    End: voiceListEl.lastElementChild,
-  }[event.key];
+  const next = window.voiceRowForKey(row, event.key);
   if (next === undefined) return;
   event.preventDefault();
   event.stopPropagation();

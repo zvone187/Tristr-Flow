@@ -38,7 +38,9 @@ const settingsStore = require('./settings');
 const localserver = require('./localserver');
 const mediaCtl = require('./media');
 const { createAnalytics } = require('./analytics');
-const { createShortcutManager, selectedTextMenuPresentation } = require('./shortcut-manager');
+const {
+  createShortcutManager, selectedTextMenuPresentation, isCopyShortcut, restoreShortcuts, shortcutHint,
+} = require('./shortcut-manager');
 
 // A second background instance can silently lose both global accelerators to
 // the first one while still showing a working tray menu. Keep one owner.
@@ -48,6 +50,7 @@ if (needsInstall) app.whenReady().then(() => offerInstallation(app, dialog));
 else if (!hasSingleInstanceLock) app.quit();
 
 let tray = null;
+let trayVoices = CURATED;
 let overlayWin = null;
 let settingsWin = null;
 let onboardingWin = null;
@@ -730,9 +733,8 @@ async function speakText(rawText, html, { trigger = 'unknown' } = {}) {
     if (rr && rr.ok && rr.text && rr.text.trim()) ttsText = rr.text;
   }
   if (!ttsText.trim()) {
-    currentReading = null;
-    setTrayState('idle');
-    resumeMusicIfNeeded();
+    stopEverything();
+    notify('Nothing to read', 'The selection contains no readable text.');
     return;
   }
 
@@ -814,7 +816,7 @@ async function onHotkey(trigger = 'shortcut', { targetPid = 0 } = {}) {
     if (signal.aborted) return;
     const { text, html, reason, source } = await getSelectedText({ targetPid });
     if (signal.aborted) return;
-    if (!text) {
+    if (!text && !html.trim()) {
       captureAnalytics('selection_capture_finished', {
         trigger,
         outcome: 'failed',
@@ -829,10 +831,12 @@ async function onHotkey(trigger = 'shortcut', { targetPid = 0 } = {}) {
           "Can't read selection",
           'A password or secure field is active. Click into normal text and try again.'
         );
+      } else if (reason === 'paste-denied') {
+        notify('Clipboard access is off', 'Allow Tristr Flow to paste from other apps in System Settings, then try again.');
       } else if (reason === 'capture-failed') {
         notify('Could not capture selection', 'Something went wrong reading the selection. Try again.');
       } else {
-        notify('No text selected', 'Select some text first, then press the hotkey.');
+        notify('Couldn’t read the selection', 'Select text and release the shortcut keys. You can also copy the text and choose Read clipboard text aloud.');
       }
       return;
     }
@@ -999,12 +1003,24 @@ function updateTrayMenu() {
     status: liveShortcutStatus,
   });
 
-  const voiceItems = CURATED.map((v) => ({
-    label: v.name,
-    type: 'radio',
-    checked: v.voice_id === state.voiceId,
-    click: () => setVoice(v.voice_id, v.name, 'tray'),
-  }));
+  const voiceItems = [];
+  for (const [heading, voices] of [
+    ['Recommended', trayVoices.filter(v => v.recommended)],
+    ['More voices', trayVoices.filter(v => !v.recommended && (!isFishVoice(v.voice_id) || v.voice_id === state.voiceId))],
+  ]) {
+    if (!voices.length) continue;
+    voiceItems.push({ label: heading, enabled: false });
+    for (const v of voices) {
+      voiceItems.push({
+        label: v.name + ' · ' + (isFishVoice(v.voice_id) ? 'Less expensive' : 'More expensive'),
+        type: 'checkbox',
+        checked: v.voice_id === state.voiceId,
+        click: () => setVoice(v.voice_id, v.name, 'tray'),
+      });
+    }
+    voiceItems.push({ type: 'separator' });
+  }
+  voiceItems.push({ label: 'All voices…', click: () => openSettings('tray', 'voices') });
 
   const speedOptions = [
     ['0.75×', 0.75],
@@ -1173,6 +1189,7 @@ ipcMain.handle('settings:get', () => ({
   speedSupported: true, // speed is now client-side playbackRate — works on every model
   hotkey: state.hotkey,
   hotkey2: state.hotkey2 || '',
+  shortcutHint: shortcutHint(state.hotkey, state.hotkey2),
   pauseMusic: state.pauseMusic,
   fontSize: state.fontSize,
   theme: state.theme,
@@ -1264,6 +1281,8 @@ ipcMain.handle('account:get', async () => {
       return {
         signedIn: true, mode: 'service', email: me.email || state.serviceEmail,
         creditsMicros: me.creditsMicros, charactersLeft: me.charactersLeft,
+        lessExpensiveCharactersLeft: me.lessExpensiveCharactersLeft,
+        lessExpensiveMinutesLeft: me.lessExpensiveMinutesLeft,
         minutesLeft: me.minutesLeft, plan: me.plan, creditsRenewAt: me.creditsRenewAt,
         charactersPerPeriod: me.plans?.find(plan => plan.id === me.plan)?.characters,
       };
@@ -1407,6 +1426,14 @@ ipcMain.on('settings:setPauseMusic', (_e, { value, source = 'preferences' }) => 
 ipcMain.handle('settings:setHotkey', (_e, { which, accel, source = 'preferences' }) => {
   const oldH1 = state.hotkey;
   const oldH2 = state.hotkey2;
+  if (isCopyShortcut(accel) || (accel && accel === (which === 2 ? oldH1 : oldH2))) {
+    return {
+      ok: false, hotkey: oldH1, hotkey2: oldH2,
+      error: isCopyShortcut(accel)
+        ? '⌘C is reserved for Copy. Choose another shortcut so Tristr Flow can read selected text.'
+        : 'That shortcut is already assigned. Choose a different one.',
+    };
+  }
   if (which === 2) state.hotkey2 = accel || '';
   else state.hotkey = accel || '';
 
@@ -1433,7 +1460,7 @@ ipcMain.handle('settings:setHotkey', (_e, { which, accel, source = 'preferences'
     setting_value: accel ? 'configured' : 'cleared',
     outcome: 'success',
   });
-  return { ok: true, hotkey: state.hotkey, hotkey2: state.hotkey2 || '' };
+  return { ok: true, hotkey: state.hotkey, hotkey2: state.hotkey2 || '', shortcutHint: shortcutHint(state.hotkey, state.hotkey2) };
 });
 
 async function availableVoices() {
@@ -1442,7 +1469,10 @@ async function availableVoices() {
     token = await session.deviceToken();
     if (!token) return [];
     const voices = await svc.listServiceVoices({ baseUrl: config.serviceBaseUrl, token });
-    return token === state.serviceToken ? mergeVoices(CURATED, voices) : [];
+    if (token !== state.serviceToken) return [];
+    trayVoices = mergeVoices(CURATED, voices);
+    updateTrayMenu();
+    return trayVoices;
   } catch (error) {
     if (error.status === 401) session.invalidate(token);
     return state.serviceToken && (!token || state.serviceToken === token) ? CURATED : [];
@@ -1592,6 +1622,7 @@ if (hasSingleInstanceLock) {
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   config = loadConfig({ packaged: app.isPackaged });
   const saved = settingsStore.load();
+  const { hotkey, hotkey2, repairedCopy } = restoreShortcuts(saved, config);
   state = {
     ...restoreVoice(saved, config),
     speed: clampSpeed(saved.speed != null ? saved.speed : config.speed),
@@ -1599,8 +1630,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       saved.stability != null ? saved.stability : config.stability
     ),
     overlayBounds: saved.overlayBounds || null,
-    hotkey: saved.hotkey || config.hotkey,
-    hotkey2: saved.hotkey2 != null ? saved.hotkey2 : config.hotkey2,
+    hotkey,
+    hotkey2,
     pauseMusic: saved.pauseMusic != null ? saved.pauseMusic : config.pauseMusic,
     fontSize: clampFont(saved.fontSize != null ? saved.fontSize : config.fontSize),
     theme: cleanTheme(saved.theme || config.theme),
@@ -1625,6 +1656,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
         extensionBridge?.cancelReads();
       }
       if (reason === 'expired' || reason === 'logout') {
+        trayVoices = CURATED;
         stopEverything();
         accessibility?.stopWatching();
         settingsWin?.destroy();
@@ -1678,6 +1710,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const reg = registerHotkeys();
   startUpdateChecks();
   createTray();
+  if (state.serviceToken) void availableVoices();
   // Localhost bridge for the Chrome extension's in-page highlighting.
   try {
     extensionBridge = localserver.start({
@@ -1694,6 +1727,9 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 
   if (!reg.h1) {
     notify('Hotkey registration failed', `Could not register ${hotkeyLabel(state.hotkey)}. It may be in use by another app.`);
+  } else if (repairedCopy) {
+    notify('⌘C is available for Copy again', `Use ${hotkeyLabel(state.hotkey)} to read. Click to change shortcuts.`,
+      () => openSettings('system', 'shortcuts'));
   }
   if (state.hotkey2 && !reg.h2) {
     notify('Second hotkey failed', `Could not register ${hotkeyLabel(state.hotkey2)}.`);
