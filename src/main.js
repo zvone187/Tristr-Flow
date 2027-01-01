@@ -69,7 +69,9 @@ const lifecycle = createWindowLifecycle({
   isInstalling: () => appUpdates?.state.phase === 'installing',
 });
 let trayMenu = null; // built menu, shown on right-click (or left-click in floating mode)
-let overlayActive = false; // a reading session is in progress (menu-bar toggle is meaningful)
+// A window on another Space can be invisible without having been minimized.
+let overlayState = 'closed'; // closed | open | hidden
+let playbackState = 'idle';
 let shortcutManager = null;
 let shortcutStatus = null;
 let shortcutHealthTimer = null;
@@ -229,6 +231,7 @@ function persist() {
     fontSize: state.fontSize,
     theme: state.theme,
     overlayMode: state.overlayMode,
+    overlayPinned: state.overlayPinned,
     serviceToken: state.serviceToken || '',
     serviceEmail: state.serviceEmail || '',
     pendingRevocations: state.pendingRevocations,
@@ -273,6 +276,14 @@ function maybePromptOpenAtLogin() {
 
 // ---- overlay window ------------------------------------------------------
 
+function applyOverlayPin() {
+  const follow = !state.overlayPinned;
+  overlayWin.setVisibleOnAllWorkspaces(follow, {
+    visibleOnFullScreen: follow,
+    skipTransformProcessType: true,
+  });
+}
+
 function createOverlay() {
   overlayWin = new BrowserWindow({
     width: OVERLAY_W,
@@ -296,7 +307,7 @@ function createOverlay() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true, // extra isolation for the renderer that shows untrusted clipboard HTML
-      backgroundThrottling: false, // keep audio + highlight running while collapsed (menu-bar mode)
+      backgroundThrottling: false, // keep audio and highlighting running while hidden
     },
   });
   overlayWin.setMinimumSize(OVERLAY_MIN_W, OVERLAY_MIN_H);
@@ -304,7 +315,7 @@ function createOverlay() {
   // Command-Tab switcher (which sits at a higher system level). 'screen-saver'
   // would sit above the switcher and cover it.
   overlayWin.setAlwaysOnTop(true, 'floating');
-  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  applyOverlayPin();
   overlayWin.loadFile(path.join(__dirname, 'overlay.html'));
 
   // Never let rendered clipboard HTML navigate or open windows (defense-in-depth
@@ -333,6 +344,7 @@ function createOverlay() {
   });
   overlayWin.on('closed', () => {
     stopOverlayResize(); // never let a drag tick against a dead window
+    overlayState = 'closed';
     overlayWin = null;
   });
 }
@@ -502,38 +514,49 @@ function positionOverlayForMode() {
   else showOverlayPositioned();
 }
 
-// Menu-bar mode: clicking the tray icon shows/hides the panel (audio keeps
-// playing while hidden). When nothing is reading, fall back to the menu.
-function toggleOverlayPanel() {
-  if (overlayActive && overlayWin && !overlayWin.isDestroyed()) {
-    if (overlayWin.isVisible()) {
-      overlayWin.hide();
-      captureAnalytics('overlay_interaction', {
-        surface: 'tray',
-        interaction: 'hide',
-      });
-    } else {
-      positionOverlayForTray();
-      overlayWin.show();
-      captureAnalytics('overlay_interaction', {
-        surface: 'tray',
-        interaction: 'show',
-      });
-    }
-    return;
-  }
-  showTrayMenu();
+function minimizeOverlay(surface) {
+  if (overlayState !== 'open') return;
+  stopOverlayResize();
+  overlayState = 'hidden';
+  overlayWin.hide();
+  updateTrayStatus();
+  captureAnalytics('overlay_interaction', { surface, interaction: 'hide' });
 }
 
-function setTrayState(s) {
+function restoreOverlay() {
+  if (overlayState !== 'hidden') return;
+  // Keep the floating window's live bounds, even before a drag has been saved.
+  if (state.overlayMode === 'menubar') positionOverlayForTray();
+  overlayState = 'open';
+  overlayWin.show();
+  overlayWin.focus();
+  updateTrayStatus();
+  captureAnalytics('overlay_interaction', { surface: 'tray', interaction: 'show' });
+}
+
+function updateTrayStatus(status = playbackState) {
+  playbackState = status;
   if (!tray) return;
   // Logo (template) is the menu-bar icon; reflect state in the tooltip only.
   tray.setTitle('');
   tray.setToolTip(
-    s === 'loading' ? 'Tristr Flow — Preparing…' :
-    s === 'playing' ? 'Tristr Flow — Reading aloud' :
+    overlayState === 'hidden' ? 'Tristr Flow · Click to show reader' :
+    status === 'loading' ? 'Tristr Flow · Preparing…' :
+    status === 'playing' ? 'Tristr Flow · Reading aloud' :
+    status === 'paused' ? 'Tristr Flow · Paused' :
     'Tristr Flow'
   );
+}
+
+// Invalidate callbacks before aborting. Replacing a hidden reading from the
+// tray must cancel its request just like Stop does.
+function nextReadingGeneration() {
+  const gen = ++speakGen;
+  if (activeStream) {
+    try { activeStream.abort(); } catch {}
+    activeStream = null;
+  }
+  return gen;
 }
 
 // Hard stop: silence audio, cancel any in-flight synthesis, hide the overlay.
@@ -548,10 +571,9 @@ function stopEverything(source = 'system') {
     });
     currentReading = null;
   }
-  overlayActive = false; // reading ended; menu-bar toggle no longer shows the panel
+  overlayState = 'closed';
   stopOverlayResize(); // closing mid-drag must not keep resizing a hidden window
-  speakGen++; // invalidate any synthesis promise that hasn't resolved yet
-  if (activeStream) { try { activeStream.abort(); } catch {} activeStream = null; }
+  nextReadingGeneration();
   if (overlayWin && !overlayWin.isDestroyed()) {
     try {
       overlayWin.webContents.setAudioMuted(true); // kills playback from the main process
@@ -561,7 +583,7 @@ function stopEverything(source = 'system') {
     overlayWin.webContents.send('overlay:stop');
     overlayWin.hide();
   }
-  setTrayState('idle');
+  updateTrayStatus('idle');
   resumeMusicIfNeeded();
 }
 
@@ -728,7 +750,7 @@ async function speakText(rawText, html, { trigger = 'unknown' } = {}) {
       duration_ms: Date.now() - currentReading.startedAt,
     });
   }
-  const myGen = ++speakGen; // claim this request; a later stop/request invalidates it
+  const myGen = nextReadingGeneration();
   const provider = providerForVoice();
   const startedAt = Date.now();
   currentReading = {
@@ -740,16 +762,17 @@ async function speakText(rawText, html, { trigger = 'unknown' } = {}) {
   };
 
   if (!overlayWin) createOverlay();
-  overlayActive = true; // a reading session is live (menu-bar toggle now meaningful)
+  overlayState = 'open';
   positionOverlayForMode();
   overlayWin.webContents.setAudioMuted(false);
   if (app.focus) app.focus({ steal: true }); // accessory app: activate so keys reach the overlay
   overlayWin.show();
   overlayWin.focus(); // so Space/Esc reach the overlay (capture already happened)
-  setTrayState('loading');
+  updateTrayStatus('loading');
   maybePauseMusic(); // pause Spotify/Apple Music while we read (resumed on end/stop)
   overlayWin.webContents.send('overlay:loading', {
     gen: myGen,
+    pinned: state.overlayPinned,
     voice: state.voiceName,
     html: hasHtml ? html : null,
     fontSize: state.fontSize,
@@ -810,7 +833,7 @@ async function speakText(rawText, html, { trigger = 'unknown' } = {}) {
       overlayWin.webContents.send('overlay:error', {
         message: String(err.message || err), insufficientCredits: err.status === 402,
       });
-      setTrayState('idle');
+      updateTrayStatus('idle');
     }
     resumeMusicIfNeeded();
     if (currentReading && currentReading.gen === myGen) currentReading = null;
@@ -832,8 +855,9 @@ async function onHotkey(trigger = 'shortcut', { targetPid = 0 } = {}) {
   const signal = accountRequests.signal;
   const pending = speakGen;
   const cancelled = () => signal.aborted || pending !== speakGen || lifecycle.isExiting();
-  // Second press while the overlay is up = stop & dismiss.
-  if (overlayWin && overlayWin.isVisible()) {
+  // The shortcut still stops a hidden reading, but a finished hidden reader
+  // should let the next shortcut start a new selection.
+  if (overlayState === 'open' || (trigger === 'shortcut' && playbackState !== 'idle')) {
     stopEverything();
     return;
   }
@@ -1115,6 +1139,11 @@ function updateTrayMenu() {
   const update = appUpdates?.state;
   const installItem = updateMenuItem(update);
   if (installItem) template.push(installItem, { type: 'separator' });
+  if (overlayState === 'hidden') {
+    template.push({ label: 'Show Reader', click: restoreOverlay });
+    if (playbackState !== 'idle') template.push({ label: 'Stop Reading', click: () => stopEverything('tray') });
+    template.push({ type: 'separator' });
+  }
   template.push(
     { label: 'Tristr Flow', enabled: false },
     {
@@ -1219,17 +1248,17 @@ function trayIcon() {
 
 function createTray() {
   tray = new Tray(trayIcon());
-  setTrayState('idle');
+  updateTrayStatus('idle');
   updateTrayMenu();
   // Remember the selection-owning app before a native menu interaction can
   // affect macOS's notion of the frontmost application.
   if (process.platform === 'darwin') {
     tray.on('mouse-down', rememberSelectionOwner);
   }
-  // We drive the menu manually (not setContextMenu) so a left-click can toggle
-  // the panel in menu-bar mode instead of always opening the menu.
+  // One click restores a minimized reader in either placement mode.
   tray.on('click', () => {
-    if (state.overlayMode === 'menubar') toggleOverlayPanel();
+    if (overlayState === 'hidden') restoreOverlay();
+    else if (overlayState === 'open' && state.overlayMode === 'menubar') minimizeOverlay('tray');
     else showTrayMenu();
   });
   tray.on('right-click', showTrayMenu);
@@ -1633,7 +1662,8 @@ ipcMain.on('overlay:rich-ready', (_e, { gen, text, ok }) => {
   }
 });
 ipcMain.on('overlay:started', () => {
-  setTrayState('playing');
+  if (overlayState === 'closed') return;
+  updateTrayStatus('playing');
   if (!currentReading) return;
   if (!currentReading.playbackStarted) {
     currentReading.playbackStarted = true;
@@ -1650,6 +1680,7 @@ ipcMain.on('overlay:started', () => {
   }
 });
 ipcMain.on('overlay:paused', () => {
+  if (playbackState === 'playing') updateTrayStatus('paused');
   if (!currentReading || !currentReading.playbackStarted) return;
   captureAnalytics('reading_playback_state_changed', {
     trigger: currentReading.trigger,
@@ -1657,7 +1688,7 @@ ipcMain.on('overlay:paused', () => {
   });
 });
 ipcMain.on('overlay:ended', () => {
-  setTrayState('idle');
+  updateTrayStatus('idle');
   resumeMusicIfNeeded();
   if (currentReading) {
     captureAnalytics('reading_playback_completed', {
@@ -1667,6 +1698,15 @@ ipcMain.on('overlay:ended', () => {
     });
     currentReading = null;
   }
+});
+ipcMain.on('overlay:minimize', event => {
+  if (event.sender === overlayWin?.webContents) minimizeOverlay('overlay');
+});
+ipcMain.on('overlay:setPinned', (event, pinned) => {
+  if (event.sender !== overlayWin?.webContents || typeof pinned !== 'boolean') return;
+  state.overlayPinned = pinned;
+  applyOverlayPin();
+  persist();
 });
 ipcMain.on('overlay:close', () => stopEverything('overlay'));
 ipcMain.on('overlay:openSettings', (_event, panel) => {
@@ -1709,6 +1749,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     fontSize: clampFont(saved.fontSize != null ? saved.fontSize : config.fontSize),
     theme: cleanTheme(saved.theme || config.theme),
     overlayMode: saved.overlayMode === 'menubar' ? 'menubar' : (config.overlayMode || 'floating'),
+    overlayPinned: saved.overlayPinned === true,
     // Account (service mode).
     serviceToken: typeof saved.serviceToken === 'string' ? saved.serviceToken : '',
     serviceEmail: saved.serviceEmail || '',

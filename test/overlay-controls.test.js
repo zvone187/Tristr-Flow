@@ -21,6 +21,7 @@ function element() {
       toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
     },
     setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name]; },
     contains() { return false; },
     appendChild() {},
     click() { this.dispatchEvent(new Event('click')); },
@@ -83,6 +84,48 @@ test('the overlay shows the current transport state and includes the tail after 
   events.Speed({ speed: 0.7 });
   assert.equal(get('speeddown').disabled, true);
   assert.equal(get('speedup').disabled, false);
+});
+
+test('minimizing keeps the same playing or paused reading and never requests a stop', async () => {
+  const { get, speak, clips } = setup();
+  const actions = [];
+  speak.minimize = () => actions.push('minimize');
+  speak.close = () => actions.push('close');
+  const [reader] = clips;
+  await reader.play();
+  reader.currentTime = 3;
+  get('minimize').click();
+  assert.equal(reader.paused, false);
+  assert.equal(reader.currentTime, 3);
+  reader.pause();
+  get('minimize').click();
+  assert.equal(reader.paused, true);
+  assert.equal(clips.length, 1);
+  assert.deepEqual(actions, ['minimize', 'minimize']);
+  get('close').click();
+  assert.deepEqual(actions, ['minimize', 'minimize', 'close']);
+});
+
+test('the desktop pin mirrors the saved choice on load and can be toggled mid-reading', async () => {
+  const { get, speak, events, clips } = setup();
+  const pin = get('pin');
+  const saved = [];
+  speak.setPinned = value => saved.push(value);
+  assert.equal(pin.getAttribute('aria-pressed'), 'false');
+  await clips[0].play();
+  pin.click();
+  assert.equal(pin.getAttribute('aria-pressed'), 'true');
+  assert.match(pin.title, /all desktops/i);
+  assert.equal(clips[0].paused, false);
+  events.Loading({ gen: 2, voice: 'Adrian', pinned: true });
+  assert.equal(pin.getAttribute('aria-pressed'), 'true');
+  pin.click();
+  assert.equal(pin.getAttribute('aria-pressed'), 'false');
+  assert.match(pin.title, /this desktop/i);
+  assert.deepEqual(saved, [true, false]);
+  events.Loading({ gen: 3, voice: 'Adrian', pinned: true });
+  assert.equal(pin.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(saved, [true, false]);
 });
 
 test('ending a reading clears its quick picker and ignores a pending preview', async () => {

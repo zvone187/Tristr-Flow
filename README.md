@@ -37,6 +37,12 @@ The repository's version tags publish only the Mac app.
 - **Click any word** to jump there and play from that point (within what's been
   generated so far).
 - **Scroll** freely through long text.
+- **Minimize to menu bar** with the **−** button. Playback continues. Click
+  the Tristr Flow menu bar icon to bring the reader back, or right-click
+  the icon and choose **Stop Reading**.
+- **Keep on this desktop** with the pin button. When the pin is highlighted,
+  the reader stays on one Mac desktop as you swipe between Spaces. Click it
+  again to follow you across desktops. Tristr Flow remembers this choice.
 - **Stop** — click **✕**, press **Esc**, or press the hotkey again (hard-stops
   audio instantly, even mid-stream, and aborts the request to save credits).
 
@@ -127,7 +133,7 @@ If Accessibility is enabled but the app still cannot read a selection, open **Se
 
 ### Windows and the menu bar
 
-When Tristr Flow is active, **Command+Q** closes all its windows and stops the reading. Your shortcuts stay available. An open or minimized window keeps Tristr Flow in Command+Tab. Closing the last window returns it to the menu bar. To quit completely, right-click the Tristr Flow menu bar icon and choose **Quit Tristr Flow**.
+When Tristr Flow is active, **Command+Q** closes all its windows and stops the reading. Your shortcuts stay available. Open windows and windows minimized to the Dock keep Tristr Flow in Command+Tab. If the reader is your only window, minimizing it to the menu bar removes Tristr Flow from Command+Tab until you restore it. To quit completely, right-click the Tristr Flow menu bar icon and choose **Quit Tristr Flow**.
 
 ### Plans and billing
 

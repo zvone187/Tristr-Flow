@@ -98,7 +98,7 @@ button:enabled:active { transform: scale(.96); }
   -webkit-app-region: drag;
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 46%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 46%) minmax(max-content, 1fr);
   align-items: center;
   padding-inline: calc(var(--gutter) - 6px);
   height: var(--bar-height);
@@ -131,7 +131,10 @@ button:enabled:active { transform: scale(.96); }
 #voice[aria-expanded=true] { background: var(--soft); }
 #voice[aria-expanded=true] svg { transform: rotate(180deg); }
 #rightctl { justify-self: end; }
-#settings, #close { width: 32px; height: 32px; }
+#rightctl button { width: 32px; height: 32px; }
+#pin svg { transform: rotate(35deg); transition: transform .16s; }
+#pin[aria-pressed=true] { color: var(--accent-ink); background: var(--tint); }
+#pin[aria-pressed=true] svg { transform: rotate(0); fill: currentColor; }
 #close:hover { background: var(--tint); color: var(--error); }
 
 /* The popover stays clear of the header so the same control can dismiss it. */
@@ -409,7 +412,7 @@ button:enabled:active { transform: scale(.96); }
 #card:has(#view-billing:not([hidden])) #timerow:has(#playpause:disabled) { display: none; }
 
 @media (max-width: 510px) {
-  #bar { gap: 4px; grid-template-columns: minmax(0, 1fr) minmax(0, 41%) minmax(0, 1fr); }
+  #bar { gap: 6px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content; }
   #meta { gap: 6px; font-size: 12px; padding-left: 2px; }
   #rightctl { gap: 0; }
   #voice { font-size: 13px; padding-inline: 5px; gap: 4px; }

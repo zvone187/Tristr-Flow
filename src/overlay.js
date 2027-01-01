@@ -13,6 +13,8 @@ const dotEl = document.getElementById('dot');
 const fillEl = document.getElementById('bar-fill');
 const tcurEl = document.getElementById('tcur');
 const tdurEl = document.getElementById('tdur');
+const pinBtn = document.getElementById('pin');
+const minimizeBtn = document.getElementById('minimize');
 const closeBtn = document.getElementById('close');
 const playBtn = document.getElementById('playpause');
 const settingsBtn = document.getElementById('settings');
@@ -632,6 +634,17 @@ function selectVoice(voiceId, name) {
 }
 
 // ---- wiring --------------------------------------------------------------
+function renderPin(pinned) {
+  pinBtn.setAttribute('aria-pressed', String(pinned));
+  pinBtn.title = pinned ? 'Show on all desktops' : 'Keep on this desktop';
+}
+
+pinBtn.addEventListener('click', () => {
+  const pinned = pinBtn.getAttribute('aria-pressed') !== 'true';
+  renderPin(pinned);
+  window.speak?.setPinned(pinned);
+});
+minimizeBtn.addEventListener('click', () => window.speak?.minimize());
 playBtn.addEventListener('click', togglePause);
 closeBtn.addEventListener('click', () => {
   if (window.speak && window.speak.track) {
@@ -690,7 +703,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 if (window.speak) {
-  window.speak.onLoading(({ gen, voice, html, fontSize, speed }) => {
+  window.speak.onLoading(({ gen, voice, html, fontSize, speed, pinned = false }) => {
+    renderPin(pinned);
     if (speed) playbackSpeed = speed;
     renderSpeed();
     resetForNew(voice);

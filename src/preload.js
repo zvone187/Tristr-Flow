@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('speak', {
   started: () => ipcRenderer.send('overlay:started'),
   paused: () => ipcRenderer.send('overlay:paused'),
   ended: () => ipcRenderer.send('overlay:ended'),
+  minimize: () => ipcRenderer.send('overlay:minimize'),
+  setPinned: pinned => ipcRenderer.send('overlay:setPinned', pinned),
   close: () => ipcRenderer.send('overlay:close'),
   openSettings: panel => ipcRenderer.send('overlay:openSettings', panel),
   setSpeed: (speed) => ipcRenderer.send('overlay:setSpeed', { speed }),
